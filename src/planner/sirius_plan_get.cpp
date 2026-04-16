@@ -89,9 +89,7 @@ using pre_decline  = sirius::op::scan::pre_decline;
 pre_decline iceberg_decline(scan_reason reason,
                             std::string text,
                             scan_verdict verdict = scan_verdict::unsupported)
-{
-  return {verdict, reason, "iceberg_scan declines the GPU scan path: " + std::move(text)};
-}
+{ return {verdict, reason, "iceberg_scan declines the GPU scan path: " + std::move(text)}; }
 
 // The scheme of @p path when it names a remote object, else nullopt.
 std::optional<std::string> remote_scheme(std::string const& path)
@@ -732,23 +730,24 @@ sirius_physical_plan_generator::create_streaming_source_plan(duckdb::LogicalGet&
 }
 
 duckdb::vector<duckdb::unique_ptr<duckdb::Expression>> extract_unpushed_scan_filters(
-  duckdb::LogicalGet const& op, duckdb::TableFilterSet& table_filters)
+  duckdb::LogicalGet& op, duckdb::TableFilterSet& table_filters)
 {
   if (!op.function.supports_pushdown_type) { return {}; }
-  auto const& column_ids     = op.GetColumnIds();
-  auto const& projection_ids = op.projection_ids;
+  auto const& column_ids = op.GetColumnIds();
+  auto& projection_ids   = op.projection_ids;
   duckdb::vector<duckdb::unique_ptr<duckdb::Expression>> select_list;
   duckdb::unordered_set<std::size_t> to_remove;
   for (auto& entry : table_filters) {
-    auto column_id = column_ids[entry.GetIndex()].GetPrimaryIndex();
-    auto& type     = op.returned_types[column_id];
+    auto column_id   = column_ids[entry.GetIndex()].GetPrimaryIndex();
+    auto const& type = op.GetColumnType(column_ids[entry.GetIndex()]);
 
     // If the table function doesn't support pushdown for this column type,
     // create a separate filter operator for it
     if (!op.function.supports_pushdown_type(*op.bind_data, column_id)) {
-      auto const pos = std::find(projection_ids.begin(), projection_ids.end(), entry.GetIndex());
+      auto pos = std::find(projection_ids.begin(), projection_ids.end(), entry.GetIndex());
       if (!projection_ids.empty() && pos == projection_ids.end()) {
-        throw duckdb::InternalException("Filter column is missing from the scan projection");
+        projection_ids.push_back(entry.GetIndex());
+        pos = projection_ids.end() - 1;
       }
       std::size_t column_id_filter = projection_ids.empty()
                                        ? entry.GetIndex().GetIndex()
@@ -1174,8 +1173,35 @@ sirius_physical_plan_generator::create_plan(duckdb::LogicalGet& op)
   // Save the original types before we modify projection_ids, because modifying projection_ids
   // might affect the types when we call ResolveOperatorTypes()
   duckdb::vector<duckdb::LogicalType> original_types = op.types;
-  auto const projected_output_count                  = original_types.size();
+  auto scan_output_types                             = original_types;
 
+  // Handle cases where table function doesn't support pushdown for specific column types
+  if (table_filters && op.function.supports_pushdown_type) {
+    auto select_list = extract_unpushed_scan_filters(op, *table_filters);
+
+    if (!select_list.empty()) {
+      op.ResolveOperatorTypes();
+      scan_output_types = op.types;
+      // sirius_physical_filter owns a single expression; AND-merge predicates when there are many.
+      duckdb::unique_ptr<duckdb::Expression> combined;
+      if (select_list.size() > 1) {
+        auto conjunction = duckdb::make_uniq<duckdb::BoundConjunctionExpression>(
+          duckdb::ExpressionType::CONJUNCTION_AND);
+        for (auto& expr : select_list) {
+          conjunction->GetChildrenMutable().push_back(std::move(expr));
+        }
+        combined = std::move(conjunction);
+      } else {
+        combined = std::move(select_list[0]);
+      }
+      filter = duckdb::make_uniq<sirius::op::sirius_physical_filter>(
+        sirius::from_duckdb_vec(scan_output_types),
+        sirius::ast::from_duckdb(*combined),
+        op.estimated_cardinality);
+    }
+  }
+
+  // Columns needed only by pushed filters follow the columns the scan emits.
   if (table_filters && !projection_ids.empty()) {
     auto include_column = [&](duckdb::ProjectionIndex index) {
       if (index.GetIndex() >= column_ids.size()) {
@@ -1197,34 +1223,6 @@ sirius_physical_plan_generator::create_plan(duckdb::LogicalGet& op)
     }
   }
 
-  // Handle cases where table function doesn't support pushdown for specific column types
-  if (table_filters && op.function.supports_pushdown_type) {
-    auto select_list = extract_unpushed_scan_filters(op, *table_filters);
-
-    if (!select_list.empty()) {
-      duckdb::vector<duckdb::LogicalType> filter_types;
-      for (auto& c : projection_ids) {
-        auto column_id = column_ids[c].GetPrimaryIndex();
-        filter_types.push_back(op.returned_types[column_id]);
-      }
-      // sirius_physical_filter owns a single expression; AND-merge predicates when there are many.
-      duckdb::unique_ptr<duckdb::Expression> combined;
-      if (select_list.size() > 1) {
-        auto conjunction = duckdb::make_uniq<duckdb::BoundConjunctionExpression>(
-          duckdb::ExpressionType::CONJUNCTION_AND);
-        for (auto& expr : select_list) {
-          conjunction->GetChildrenMutable().push_back(std::move(expr));
-        }
-        combined = std::move(conjunction);
-      } else {
-        combined = std::move(select_list[0]);
-      }
-      filter =
-        duckdb::make_uniq<sirius::op::sirius_physical_filter>(sirius::from_duckdb_vec(filter_types),
-                                                              sirius::ast::from_duckdb(*combined),
-                                                              op.estimated_cardinality);
-    }
-  }
   op.ResolveOperatorTypes();
   auto source_names = scan_source_names(op);
   // create the table scan node
@@ -1243,7 +1241,7 @@ sirius_physical_plan_generator::create_plan(duckdb::LogicalGet& op)
       std::move(op.extra_info),
       std::move(op.parameters),
       std::move(op.virtual_columns),
-      projected_output_count,
+      original_types.size(),
       op.returned_types);
     node->named_parameters             = std::move(op.named_parameters);
     node->read_views                   = read_views;
@@ -1307,7 +1305,7 @@ sirius_physical_plan_generator::create_plan(duckdb::LogicalGet& op)
   }
 
   auto node = duckdb::make_uniq<sirius::op::sirius_physical_table_scan>(
-    sirius::from_duckdb_vec(original_types),  // Use original types, not modified
+    sirius::from_duckdb_vec(scan_output_types),
     op.function,
     std::move(op.bind_data),
     scan_returned_types(op.returned_types, column_ids),
@@ -1319,8 +1317,8 @@ sirius_physical_plan_generator::create_plan(duckdb::LogicalGet& op)
     std::move(op.extra_info),
     std::move(op.parameters),
     std::move(op.virtual_columns),
-    projected_output_count,
-    original_types);
+    scan_output_types.size(),
+    scan_output_types);
   if (!physical_types.empty() && physical_types.size() == node->types.size()) {
     node->set_physical_types(std::move(physical_types));
     node->sidecar_from_gpu_tier_pin =
@@ -1342,6 +1340,17 @@ sirius_physical_plan_generator::create_plan(duckdb::LogicalGet& op)
   node->delete_inventory             = std::move(pre_capture.inventory);
   if (filter) {
     filter->children.push_back(std::move(node));
+    if (scan_output_types.size() > original_types.size()) {
+      duckdb::vector<duckdb::unique_ptr<duckdb::Expression>> expressions;
+      for (std::size_t i = 0; i < original_types.size(); ++i) {
+        expressions.push_back(
+          duckdb::make_uniq<duckdb::BoundReferenceExpression>(original_types[i], i));
+      }
+      return push_projection(std::move(filter),
+                             sirius::from_duckdb_vec(original_types),
+                             translate_expressions(std::move(expressions)),
+                             op.estimated_cardinality);
+    }
     return filter;
   }
   return std::move(node);

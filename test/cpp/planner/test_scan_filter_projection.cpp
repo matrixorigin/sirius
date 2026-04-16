@@ -44,7 +44,10 @@ TEST_CASE("unpushed scan filters follow the emitted projection",
   scan.AddColumnId(0);
   scan.AddColumnId(1);
   auto const reordered = GENERATE(false, true);
-  if (reordered) { scan.projection_ids = {duckdb::ProjectionIndex(2), duckdb::ProjectionIndex(0)}; }
+  if (reordered) {
+    scan.projection_ids = {duckdb::ProjectionIndex(2)};
+    if (GENERATE(false, true)) { scan.projection_ids.push_back(duckdb::ProjectionIndex(0)); }
+  }
 
   duckdb::TableFilterSet filters;
   filters.PushFilter(duckdb::ProjectionIndex(0),
@@ -60,9 +63,10 @@ TEST_CASE("unpushed scan filters follow the emitted projection",
 
   duckdb::idx_t const width = reordered ? 2 : 3;
   duckdb::idx_t const c     = reordered ? 1 : 0;
+  scan.ResolveOperatorTypes();
+  REQUIRE(scan.types.size() == width);
   duckdb::DataChunk input;
-  input.Initialize(duckdb::Allocator::DefaultAllocator(),
-                   duckdb::vector<duckdb::LogicalType>(width, duckdb::LogicalType::INTEGER));
+  input.Initialize(duckdb::Allocator::DefaultAllocator(), scan.types);
   input.SetChildCardinality(3);
   for (duckdb::idx_t col = 0; col < width; ++col) {
     input.data[col].SetValue(0, duckdb::Value::INTEGER(11));

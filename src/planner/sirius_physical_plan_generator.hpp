@@ -115,9 +115,9 @@ struct scan_contract_provenance {
   duckdb::FunctionData const* bind_data,
   duckdb::vector<duckdb::Value> const& parameters);
 
-//! Bind unpushed filters to output positions; the scan projection must include their columns.
+//! Extend the scan output for unpushed filters and bind them to emitted positions.
 duckdb::vector<duckdb::unique_ptr<duckdb::Expression>> extract_unpushed_scan_filters(
-  duckdb::LogicalGet const& op, duckdb::TableFilterSet& table_filters);
+  duckdb::LogicalGet& op, duckdb::TableFilterSet& table_filters);
 
 //! The physical plan generator generates a physical execution plan from a
 //! logical query plan
