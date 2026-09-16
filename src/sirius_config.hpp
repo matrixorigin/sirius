@@ -586,6 +586,7 @@ struct sirius_config {
   void set_object_store_config(cucascade::io::object_store_config config) noexcept;
 
   [[nodiscard]] const exec::thread_pool_config& get_gpu_pipeline_executor_config() const noexcept;
+  void set_gpu_pipeline_executor_threads(uint32_t threads);
 
   /// Rank CPU boundary shared by pool startup, metadata placement and lazy I/O/exchange.
   [[nodiscard]] const std::vector<int>& get_startup_cpus() const noexcept
