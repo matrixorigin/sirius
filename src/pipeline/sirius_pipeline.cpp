@@ -431,6 +431,8 @@ void sirius_pipeline::update_pipeline_status(bool original_pipeline)
                               first_node->all_ports_empty())) {
         if (tasks_created.load() == tasks_completed.load()) {
           try {
+            if (source && source->type == op::SiriusPhysicalOperatorType::GPU_SCAN)
+              source->finalize_operator();
             for (auto& op : get_operators()) {
               op.get().finalize_operator();
             }
