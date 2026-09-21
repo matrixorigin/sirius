@@ -5,6 +5,7 @@
 #include "config/node.hpp"
 #include "config/option.hpp"
 #include "config/options/compression.hpp"
+#include "config/options/embedding.hpp"
 #include "config/options/executor.hpp"
 #include "config/options/memory.hpp"
 #include "config/options/operator.hpp"
@@ -39,6 +40,7 @@ struct user_config : block_base<user_config> {
                                                 .build();
   executor_options executor;
   telemetry_options telemetry;
+  embedding_options embedding;
   compression_options compression;
   space_options space;
   operator_options operator_params;
@@ -51,6 +53,7 @@ struct user_config : block_base<user_config> {
                       max_concurrent_queries,
                       sub("executor", executor),
                       sub("telemetry", telemetry),
+                      sub("embedding", embedding),
                       sub("compression", compression),
                       sub("space", space),
                       sub("operator_params", operator_params),
