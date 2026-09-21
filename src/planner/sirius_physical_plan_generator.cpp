@@ -40,6 +40,8 @@
 #include "expression/ast/utils.hpp"
 #include "helper/type_conversions.hpp"
 #include "io/s3/duckdb_secret_config.hpp"
+#include "embedding/native_gpu.hpp"
+#include "embedding/plan_bindings.hpp"
 #include "log/logging.hpp"
 #include "memory/runtime_stream_pool.hpp"
 #include "op/aggregate/aggregate_op_util.hpp"

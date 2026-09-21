@@ -419,6 +419,14 @@ struct telemetry_config {
   std::string nvtx_injection_lib{};
 };
 
+struct embedding_config {
+  /// Shared bound for copied plans, contracts, bindings, manifests, and
+  /// parsed TAE metadata held by native embedded queries.
+  uint64_t metadata_capacity_bytes{256ULL << 20};
+  /// Shared TAE host staging window per active embedded query.
+  uint64_t tae_host_staging_bytes{64ULL << 20};
+};
+
 /// Parameters controlling Simpatico compression. The unprefixed fields apply to
 /// pin_table(tier=>'host' or 'gpu'); the spill_ fields apply to batches the downgrade
 /// executor spills to the host or disk tier.
@@ -626,6 +634,11 @@ struct sirius_config {
     return _compression_config;
   }
 
+  [[nodiscard]] const embedding_config& get_embedding_config() const noexcept
+  {
+    return _embedding_config;
+  }
+
   [[nodiscard]] compression_config& get_compression_config() noexcept
   {
     return _compression_config;
@@ -689,6 +702,7 @@ struct sirius_config {
   exec::downgrade_executor_config _downgrade_executor_config;
   operator_params _operator_params;
   telemetry_config _telemetry_config;
+  embedding_config _embedding_config;
   compression_config _compression_config;
   /// CPUs the REST reactors will pin to, reserved from the thread pools (empty: none).
   std::vector<int> _rest_reactor_cpus;
@@ -704,6 +718,7 @@ class parsed_sirius_config {
   static parsed_sirius_config from_node(const YAML::Node& root,
                                         const std::filesystem::path& source_path = {});
   [[nodiscard]] const telemetry_config& get_telemetry_config() const noexcept;
+  [[nodiscard]] const embedding_config& get_embedding_config() const noexcept;
   [[nodiscard]] const operator_params& get_operator_params() const noexcept;
   [[nodiscard]] const compression_config& get_compression_config() const noexcept;
   [[nodiscard]] output::parquet_compression parquet_output_compression() const noexcept;
