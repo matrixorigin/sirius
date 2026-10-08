@@ -16,6 +16,7 @@
 
 // sirius
 #include "expression_evaluator/comparison_expression.hpp"
+#include "numeric/decimal_functions.hpp"
 
 #include <expression/ast/node.hpp>
 #include <expression/value.hpp>
@@ -577,6 +578,14 @@ evaluate_result expression_evaluator::evaluate(sirius::ast::in_list const& alt,
 evaluate_result expression_evaluator::evaluate(sirius::ast::coalesce const& alt,
                                                evaluation_mode mode)
 {
+  if (_mo_active_rows ||
+      (uses_mo_expressions() &&
+       (alt.return_type().is_mo_decimal() ||
+        std::any_of(alt.children.begin(), alt.children.end(), [](auto const& child) {
+          return mo_decimal::contains_exact_expression(*child);
+        }))))
+    return evaluate_mo_coalesce(alt, mode);
+
   D_ASSERT(alt.children.size() > 1);
 
   auto current_result = with_selective_retry([&] { return evaluate_coalesce_eagerly(alt); },

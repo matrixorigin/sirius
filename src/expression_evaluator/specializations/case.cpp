@@ -15,6 +15,7 @@
  */
 
 // sirius
+#include "numeric/decimal_functions.hpp"
 #include <cudf/cudf_utils.hpp>
 
 #include <expression/ast/node.hpp>
@@ -56,6 +57,14 @@ bool is_error_branch(sirius::ast::node const& then)
 evaluate_result expression_evaluator::evaluate(sirius::ast::case_expr const& alt,
                                                evaluation_mode mode)
 {
+  if (_mo_active_rows ||
+      (uses_mo_expressions() &&
+       (alt.return_type().is_mo_decimal() || mo_decimal::contains_exact_expression(*alt.else_) ||
+        std::any_of(alt.cases.begin(), alt.cases.end(), [](auto const& entry) {
+          return mo_decimal::contains_exact_expression(*entry.when_) ||
+                 mo_decimal::contains_exact_expression(*entry.then_);
+        }))))
+    return evaluate_mo_case(alt, mode);
   D_ASSERT(!alt.cases.empty());
 
   // The eager pass tests an error() THEN's WHEN on every row, ignoring earlier WHENs, which is
