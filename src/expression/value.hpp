@@ -149,7 +149,8 @@ using value = std::variant<null_value,
                            decimal32,
                            decimal64,
                            decimal128,  // DECIMAL(19..38) and HUGEINT (scale 0)
-                           std::string>;
+                           std::string,
+                           mo_decimal::coefficient>;
 
 /**
  * @brief Convert a duckdb::Value to a sirius::value.
