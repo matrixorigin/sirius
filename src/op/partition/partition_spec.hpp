@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include "numeric/decimal_type.hpp"
 #include "op/partition_placement.hpp"
 
 #include <cudf/types.hpp>
@@ -49,6 +50,8 @@ struct partition_spec {
   /// row order within each partition. Joins leave it off: the current hash joins gain nothing
   /// from ordered input (a sort-merge join could).
   bool preserve_input_order = false;
+  /// Per-key exact decimal descriptors for canonical equality hashing. Empty = ordinary keys.
+  std::vector<mo_decimal::decimal_type> exact_types;
 
   partition_spec() = default;
 
