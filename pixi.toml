@@ -72,8 +72,6 @@ openssl = "*"
 xxhash = "0.8.*"
 libcurl = "*"
 tomlplusplus = "*"
-# RAPIDS 26.10 / UCXX 0.52 requires UCX <1.22.
-ucx = "=1.21.0"
 pnpm = "*"
 python = "3.14.*"
 pyarrow = ">=14"
@@ -159,6 +157,10 @@ VCPKG_CUDA_VERSION = "12"
 [feature.mo]
 platforms = ["linux-64-cuda13"]
 
+[feature.rapids-26-10.dependencies]
+# RAPIDS 26.10 / UCXX 0.52 requires UCX <1.22.
+ucx = "=1.21.0"
+
 [feature.mo.dependencies]
 cuda-version = "13.3.*"
 libcudf = "==26.08.01"
@@ -173,7 +175,7 @@ CUDAARCHS = "75-real;80-real;86-real;89-real;90a-real;100f-real;120a-real;120"
 VCPKG_CUDA_VERSION = "13"
 
 [feature.mo.tasks]
-mo-configure-embedding-sdk = "cmake --preset release -S duckdb -B build/mo -DCMAKE_CUDA_COMPILER_LAUNCHER= -DEXPORT_DYNAMIC_SYMBOLS=OFF -DSIRIUS_BUILD_S3_TESTS=OFF"
+mo-configure-embedding-sdk = "cmake -S . -B build/mo -G Ninja -DCMAKE_BUILD_TYPE=Release -DSIRIUS_BUILD_TESTS=ON -DCMAKE_CUDA_COMPILER_LAUNCHER= -DCMAKE_CXX_COMPILER_LAUNCHER= -DCMAKE_C_COMPILER_LAUNCHER= -DCMAKE_CXX_SCAN_FOR_MODULES=OFF"
 mo-build-embedding-sdk = { cmd = "cmake --build build/mo --target sirius_c_smoke", depends-on = ["mo-configure-embedding-sdk"] }
 
 [feature.vcpkg.dependencies]
@@ -204,9 +206,9 @@ nightly-shell = "scripts/generate_nightly_env.sh && env -u PIXI_ENVIRONMENT_NAME
 nightly-run = "scripts/generate_nightly_env.sh && env -u PIXI_ENVIRONMENT_NAME pixi run --manifest-path envs/nightly/pixi.toml"
 
 [environments]
-default = ["dev-libs", "cuda13"]
+default = ["dev-libs", "cuda13", "rapids-26-10"]
 mo = ["dev-libs", "mo"]
-cuda12 = ["dev-libs", "cuda12"]
+cuda12 = ["dev-libs", "cuda12", "rapids-26-10"]
 vcpkg = ["vcpkg", "cuda13"]
 vcpkg-cuda12 = ["vcpkg", "cuda12"]
 nightly-runner = { features = ["nightly-runner"], no-default-feature = true }

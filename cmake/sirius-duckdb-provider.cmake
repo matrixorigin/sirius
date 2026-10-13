@@ -18,7 +18,8 @@ sirius_duckdb_revision("${SIRIUS_DUCKDB_SOURCE_DIR}"
 
 function(sirius_add_duckdb_source)
   # Keep DuckDB options scoped to its dependency build.
-  set(DUCKDB_EXTENSION_CONFIGS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sirius-tae-extension.cmake")
+  set(DUCKDB_EXTENSION_CONFIGS
+      "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sirius-tae-extension.cmake")
   set(BUILD_EXTENSIONS "core_functions;parquet")
   set(BUILD_SHELL OFF)
   set(BUILD_UNITTESTS OFF)
@@ -67,7 +68,11 @@ if(DEFINED STANDARD_VECTOR_SIZE AND NOT STANDARD_VECTOR_SIZE STREQUAL "")
 endif()
 target_link_libraries(
   sirius_duckdb_dependency INTERFACE duckdb_static core_functions_extension
-                                     parquet_extension)
+                                     parquet_extension tae_scanner_extension)
+
+target_include_directories(
+  sirius_duckdb_dependency
+  INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/tae-scanner/include")
 
 # duckdb's vendored moodycamel (namespace duckdb_moodycamel). cuCascade io links
 # this so both sides of the boundary use one moodycamel ABI. IMPORTED (like

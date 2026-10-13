@@ -553,7 +553,8 @@ op::scan::scan_contract_id read_view_registry::allocate_declined_scan(
     kind = op::scan::materializer_kind::duckdb_native;
   } else if (connector.kind == op::scan::source_kind::tae) {
     kind = op::scan::materializer_kind::tae;
-  } else if (connector.kind == op::scan::source_kind::stream_source) {
+  } else if (connector.kind == op::scan::source_kind::stream_source ||
+             connector.kind == op::scan::source_kind::embedded_mo) {
     kind = op::scan::materializer_kind::stream;
   } else if (connector.function_name == "iceberg_scan") {
     kind = op::scan::materializer_kind::iceberg;
