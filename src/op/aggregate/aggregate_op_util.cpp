@@ -21,9 +21,9 @@
 #include "expression/aggregate_id.hpp"
 #include "expression/ast/node.hpp"
 #include "helper/numeric_narrowing.hpp"
+#include "numeric/decimal_aggregate_layout.hpp"
 #include "op/cudf_sort_order.hpp"
 #include "sirius/exception.hpp"
-#include "numeric/decimal_aggregate_layout.hpp"
 
 #include <cudf/fixed_point/fixed_point.hpp>
 #include <cudf/reduction.hpp>

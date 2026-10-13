@@ -20,6 +20,9 @@
 #include "op/scan/parquet_gpu_ingestible.hpp"  // IWYU pragma: keep
 #include "transparent/replay_admission.hpp"
 
+#include "embedding/native_gpu.hpp"
+#include "op/scan/tae_gpu_ingestible.hpp"
+
 #include <duckdb/storage/single_file_block_manager.hpp>
 
 namespace sirius::op::scan {
@@ -32,6 +35,26 @@ bool same_source(auto const& a, auto const& b)
 {
   return a && b && &a->get_io_object() == &b->get_io_object();
 }
+class external_input_validator final : public split_validator {
+ public:
+  explicit external_input_validator(bool tae) : tae_(tae) {}
+  bool accepts(scan_info const& split) const noexcept override
+  {
+    return tae_ ? dynamic_cast<tae_scan_info const*>(&split) != nullptr
+                : embedding::is_native_input_split(split);
+  }
+  split_validation_evidence inspect(split_validation_context const& context,
+                                    scan_info const& split) const override
+  {
+    if (context.required.any() || context.key || !split.certificates().empty() ||
+        !split.dependencies().empty())
+      fail(context.contract, "external input carries unsupported physical checks", context.required);
+    return {};
+  }
+
+ private:
+  bool tae_;
+};
 class parquet_validator final : public split_validator {
  public:
   bool accepts(scan_info const& split) const noexcept override
@@ -215,7 +238,8 @@ std::shared_ptr<split_validator const> default_split_validator(materializer_kind
     case materializer_kind::parquet:
     case materializer_kind::iceberg: return parquet_split_validator();
     case materializer_kind::duckdb_native: return native_split_validator();
-    case materializer_kind::stream: return nullptr;  // streaming does not use scan metadata
+    case materializer_kind::tae: return std::make_shared<external_input_validator>(true);
+    case materializer_kind::stream: return std::make_shared<external_input_validator>(false);
   }
   throw std::invalid_argument("unknown materializer kind");
 }

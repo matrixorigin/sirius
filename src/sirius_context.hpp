@@ -557,7 +557,9 @@ class SiriusContext : public ClientContextState {
                                             RebindQueryInfo current_rebind) final;
 
   /// \brief Initialize the Sirius context with the given configuration.
-  void initialize(const sirius::parsed_sirius_config& config);
+  /// The optional validator runs after topology resolution and before allocating runtime resources.
+  void initialize(const sirius::parsed_sirius_config& config,
+                  std::function<void(const sirius::sirius_config&)> validate = {});
 
   /// \brief Initialize the Sirius context with the user's configuration: it is resolved against
   /// this machine (sirius::create_sirius_config) once telemetry is up.

@@ -1001,6 +1001,16 @@ std::vector<cucascade::memory::memory_space_config> build_memory_spaces(
 }
 }  // namespace
 
+parsed_sirius_config parsed_sirius_config::with_gpu_pipeline_executor_threads(
+  uint32_t threads) const
+{
+  auto impl = std::make_shared<Impl>(*impl_);
+  impl->settings.set_gpu_pipeline_executor_threads(threads);
+  impl->user.executor.pipeline.num_threads.assign(static_cast<int>(threads));
+  impl->explicit_threads.pipeline = true;
+  return parsed_sirius_config(std::move(impl));
+}
+
 sirius_config parsed_sirius_config::resolve(
   const cucascade::memory::system_topology_info& hw_topology, const egress_nic_probe& probe) const
 try {
@@ -1376,5 +1386,7 @@ void sirius_config::set_object_store_config(cucascade::io::object_store_config c
 
 namespace sirius {
 const embedding_config& parsed_sirius_config::get_embedding_config() const noexcept
-{ return impl_->settings.get_embedding_config(); }
+{
+  return impl_->settings.get_embedding_config();
 }
+}  // namespace sirius
