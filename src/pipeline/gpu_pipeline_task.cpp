@@ -337,8 +337,10 @@ void run_one_operator(
   nvtx_scoped_range nvtx_range{nvtx_label.c_str()};
   auto start = std::chrono::high_resolution_clock::now();
   try {
-    materialized_input_data = materialize_deferred_input(op, operator_input_data, stream, host_staging_space);
-    auto& effective_input = materialized_input_data ? *materialized_input_data : operator_input_data;
+    materialized_input_data =
+      materialize_deferred_input(op, operator_input_data, stream, host_staging_space);
+    auto& effective_input =
+      materialized_input_data ? *materialized_input_data : operator_input_data;
     // Stamp after materialization: a replacement payload need not copy metadata
     // from its source. Never trust metadata inherited from an upstream task.
     effective_input.set_delivery(delivery);
