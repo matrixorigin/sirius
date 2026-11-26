@@ -746,8 +746,9 @@ gpu_ingestible::metadata_scan_task_t tae_gpu_ingestible::next_split_provider(
   auto const file_path =
     _info->bind_data->data_dir + "/" + _info->bind_data->objects[object_index].file_path;
   auto io_ctx = resolve(file_path);
-  return [this, object_index, block_index, io_ctx = std::move(io_ctx)](std::stop_token stop) {
-    std::stop_callback stop_metadata(stop, [this] { stop_metadata_scan(); });
+  return [this, object_index, block_index, io_ctx = std::move(io_ctx)](
+           scan_manager::preparation_stop_token stop) {
+    std::stop_callback stop_metadata(stop.token(), [this] { stop_metadata_scan(); });
     auto result = load_object(object_index, block_index, io_ctx);
     result->set_contract_payload(_info->contract_id, {}, {});
     return result;
