@@ -3,6 +3,7 @@
  */
 #pragma once
 
+#include "embedding/capacity_waker.hpp"
 #include "sirius_c.h"
 
 #include <cassert>
@@ -16,13 +17,6 @@
 #include <utility>
 
 namespace sirius::embedding {
-
-// Scheduler notifications must be nonblocking and must not borrow raw operators.
-// Implementations hold a weak query owner so old leases cannot wake a new query.
-struct capacity_waker {
-  virtual ~capacity_waker()    = default;
-  virtual void wake() noexcept = 0;
-};
 
 // Strict, shared-lifetime accounting: dequeue does not release credit. A lease
 // follows filling, publication, asynchronous consumption and final release.

@@ -1,6 +1,7 @@
 target_sources(
   sirius_objects
-  PRIVATE gpu_pipeline_executor.cpp
+  PRIVATE completion_handler.cpp
+          gpu_pipeline_executor.cpp
           gpu_pipeline_task.cpp
           sirius_pipeline_itask.cpp
           task_scheduler.cpp

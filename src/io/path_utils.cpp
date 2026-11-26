@@ -135,4 +135,8 @@ std::unique_ptr<cucascade::io::datasource> open_datasource(
   return cucascade::io::open_datasource(std::move(io_ctx), strip_file_scheme(path), hint);
 }
 
+std::unique_ptr<cucascade::io::datasource> open_datasource(
+  std::shared_ptr<cucascade::io::ioctx> io_ctx, std::string path, std::uint64_t known_size)
+{ return cucascade::io::open_datasource(std::move(io_ctx), strip_file_scheme(path), known_size); }
+
 }  // namespace sirius::io

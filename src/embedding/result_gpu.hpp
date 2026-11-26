@@ -31,6 +31,11 @@ class native_result_sink final : public op::sirius_physical_operator {
   native_result_sink(duckdb::vector<sirius::logical_type> types,
                      std::size_t cardinality,
                      std::shared_ptr<result_publisher> publisher);
+  OrderPreservationType output_order_preservation() const override
+  {
+    // The publisher drains live tickets in input-claim order.
+    return OrderPreservationType::INSERTION_ORDER;
+  }
   bool is_sink() const override { return true; }
   void build_pipelines(pipeline::sirius_pipeline&, pipeline::sirius_meta_pipeline&) override;
   std::unique_ptr<op::operator_data> execute(op::operator_data const&, ::cuda::stream_ref) override;

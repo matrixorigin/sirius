@@ -1,7 +1,7 @@
 /* Copyright 2026 Sirius Contributors. SPDX-License-Identifier: Apache-2.0 */
 #pragma once
 
-#include "embedding/buffer_budget.hpp"
+#include "embedding/capacity_waker.hpp"
 
 #include <cstdint>
 #include <memory>

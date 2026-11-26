@@ -2655,17 +2655,18 @@ TEST_CASE("a statically filtered compressed split keeps its compaction forecast 
   auto consumer   = std::make_shared<dynamic_filter_consumer>(
     channel, consumer_config{}, scan_decode_bindings(*ingestible, 3));
   REQUIRE(consumer->decode_bindings().empty());
-  sirius_gpu_scan_operator scan(
-    sirius::from_duckdb_vec(duckdb::vector<duckdb::LogicalType>(3, duckdb::LogicalType::BIGINT)),
-    0,
-    ingestible,
-    1,
-    nullptr,
-    nullptr,
-    consumer);
   auto const entry = make_compressed_entry(e, 1024);
   for (bool const enabled : {true, false}) {
     for (double const cap : {0.20, 0.80, 2.0}) {
+      // Draining the provider closes its split connector after each case.
+      sirius_gpu_scan_operator scan(
+        sirius::from_duckdb_vec(duckdb::vector<duckdb::LogicalType>(3, duckdb::LogicalType::BIGINT)),
+        0,
+        ingestible,
+        1,
+        nullptr,
+        nullptr,
+        consumer);
       CAPTURE(enabled, cap);
       sirius::pushdown_request request;
       request.enable_fused_scan_filter   = enabled;
@@ -2674,6 +2675,7 @@ TEST_CASE("a statically filtered compressed split keeps its compaction forecast 
       request.columns[0].range          = sirius::decode_range{.lo = 0, .hi = 8};
       request.ranges_cover_whole_filter = true;
       auto handed                       = serve_pinned(scan, entry, true, std::move(request));
+      REQUIRE(handed);
       auto& split                       = dynamic_cast<scan_operator_input&>(*handed);
       split.enable_fused_scan_filter    = enabled;
       REQUIRE(split.cached_checkpoint_possible());

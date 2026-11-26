@@ -6,6 +6,7 @@
 #include <cudf/column/column_view.hpp>
 #include <cudf/null_mask.hpp>
 
+#include <rmm/cuda_stream_view.hpp>
 #include <rmm/device_uvector.hpp>
 
 #include <memory>

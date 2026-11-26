@@ -69,7 +69,7 @@ class tae_scan_info final : public scan_info {
   std::shared_ptr<sirius::pinned_host_buffer> host_data;
   std::shared_ptr<sirius::embedding::tae_work_permit> work_permit;
   mutable std::shared_ptr<sirius::pinned_host_buffer> staging;
-  std::shared_ptr<io::ioctx> io_context;
+  std::shared_ptr<cucascade::io::ioctx> io_context;
   std::string object_path;
   std::uint64_t object_size{0};
   bool crc_wrapped{false};
@@ -119,7 +119,8 @@ class tae_gpu_ingestible final : public gpu_ingestible {
     ::cuda::stream_ref stream,
     bool like_swar_fastpath,
     std::shared_ptr<const sirius::like_multiliteral_cache> like_cache,
-    expression_query_policy policy = {}) override;
+    expression_query_policy policy   = {},
+    scan_execution_context execution = {}) override;
 
   std::unique_ptr<cudf::table> post_filter_and_project(
     filtered_table&& input,
@@ -146,7 +147,7 @@ class tae_gpu_ingestible final : public gpu_ingestible {
   [[nodiscard]] std::unique_ptr<tae_scan_info> load_object(
     std::size_t object_index,
     std::size_t block_index,
-    std::shared_ptr<io::ioctx> const& io_ctx) const;
+    std::shared_ptr<cucascade::io::ioctx> const& io_ctx) const;
   [[nodiscard]] std::unique_ptr<cudf::table> make_empty_table(
     const cucascade::memory::memory_space& mem_space, rmm::cuda_stream_view stream) const;
 

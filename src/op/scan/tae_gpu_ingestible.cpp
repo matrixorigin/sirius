@@ -16,7 +16,7 @@
 #include <embedding/tae_read.hpp>
 #include <expression/ast/from_duckdb.hpp>
 #include <expression_evaluator/expression_evaluator.hpp>
-#include <io/sirius_datasource.hpp>
+#include <io/path_utils.hpp>
 #include <log/logging.hpp>
 #include <lz4.h>
 #include <op/scan/owning_table_view.hpp>
@@ -101,7 +101,7 @@ void validate_embedded_metadata(std::span<const std::uint8_t> bytes)
   }
 }
 
-std::vector<std::uint8_t> bounded_metadata_read(io::sirius_datasource& source,
+std::vector<std::uint8_t> bounded_metadata_read(cucascade::io::datasource& source,
                                                 bool crc,
                                                 std::uint64_t offset,
                                                 std::size_t length,
@@ -150,7 +150,7 @@ void upload_embedded_payload(tae_scan_info const& info,
   }
   // Each attempt owns its datasource; mutable prefetch handles are never shared
   // between work units or cached as part of immutable object metadata.
-  auto source = info.io_context->open_datasource(info.object_path, info.object_size);
+  auto source = io::open_datasource(info.io_context, info.object_path, info.object_size);
   embedding::tae_read_at read = [&](auto off, auto count, auto* destination) {
     return source->host_read(off, count, destination);
   };
@@ -238,7 +238,7 @@ std::vector<std::uint8_t> decompress_metadata_lz4(const std::uint8_t* src,
   return dst;
 }
 
-void host_read_exact(io::sirius_datasource& source,
+void host_read_exact(cucascade::io::datasource& source,
                      std::uint64_t offset,
                      std::size_t length,
                      std::uint8_t* destination)
@@ -247,7 +247,7 @@ void host_read_exact(io::sirius_datasource& source,
   if (read != length) { throw std::runtime_error("short TAE host read"); }
 }
 
-bool has_crc_wrapper(io::sirius_datasource& source)
+bool has_crc_wrapper(cucascade::io::datasource& source)
 {
   std::uint8_t probe[12];
   host_read_exact(source, 0, sizeof(probe), probe);
@@ -261,7 +261,7 @@ bool has_crc_wrapper(io::sirius_datasource& source)
   throw std::runtime_error("invalid TAE magic: neither raw nor CRC-wrapped");
 }
 
-std::vector<std::uint8_t> read_logical_bytes(io::sirius_datasource& source,
+std::vector<std::uint8_t> read_logical_bytes(cucascade::io::datasource& source,
                                              std::uint64_t logical_offset,
                                              std::uint64_t length,
                                              bool crc_wrapped)
@@ -314,7 +314,7 @@ struct planned_read {
   std::int32_t scale{};
 };
 
-void read_chunks_coalesced(io::sirius_datasource& source,
+void read_chunks_coalesced(cucascade::io::datasource& source,
                            bool crc_wrapped,
                            std::vector<planned_read>& reads,
                            pinned_host_buffer& destination)
@@ -589,7 +589,7 @@ std::unique_ptr<tae_scan_info> tae_gpu_ingestible::plan_live_split(
     auto metadata        = std::static_pointer_cast<const embedded_object_metadata>(
       _info->embedded_controller->cached_metadata(cache_key));
     if (!metadata) {
-      auto source = context->open_datasource(path, object.size_bytes);
+      auto source = io::open_datasource(context, path, object.size_bytes);
       auto parsed = std::make_shared<embedded_object_metadata>();
       parsed->crc = has_crc_wrapper(*source);
       auto header = bounded_metadata_read(
@@ -756,7 +756,9 @@ gpu_ingestible::metadata_scan_task_t tae_gpu_ingestible::next_split_provider(
 }
 
 std::unique_ptr<tae_scan_info> tae_gpu_ingestible::load_object(
-  std::size_t object_index, std::size_t block_index, std::shared_ptr<io::ioctx> const& io_ctx) const
+  std::size_t object_index,
+  std::size_t block_index,
+  std::shared_ptr<cucascade::io::ioctx> const& io_ctx) const
 {
   if (_metadata_stop.stop_requested()) return std::make_unique<tae_scan_info>();
   auto const& object   = _info->bind_data->objects.at(object_index);
@@ -769,7 +771,7 @@ std::unique_ptr<tae_scan_info> tae_gpu_ingestible::load_object(
     return std::make_unique<tae_scan_info>();
   }
 
-  auto source            = io_ctx->open_datasource(file_path, object.size_bytes);
+  auto source            = io::open_datasource(io_ctx, file_path, object.size_bytes);
   auto const crc_wrapped = has_crc_wrapper(*source);
 
   auto header = read_logical_bytes(*source, 0, tae::HEADER_SIZE, crc_wrapped);
@@ -910,7 +912,8 @@ filtered_table tae_gpu_ingestible::materialize_metadata_to_table(
   ::cuda::stream_ref native_stream,
   bool,
   std::shared_ptr<const sirius::like_multiliteral_cache>,
-  expression_query_policy /*policy*/)
+  expression_query_policy /*policy*/,
+  scan_execution_context)
 {
   rmm::cuda_stream_view stream{native_stream};
   auto const& info = dynamic_cast<tae_scan_info const&>(generic_info);

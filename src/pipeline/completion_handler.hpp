@@ -15,7 +15,9 @@
  */
 
 #pragma once
-#include "embedding/execution_stats.hpp"
+namespace sirius::embedding {
+class execution_stats;
+}
 #include "scan_manager/preparation.hpp"
 #include "transparent/replay_admission.hpp"
 
@@ -321,22 +323,10 @@ class completion_handler {
   {
     execution_stats_ = std::move(stats);
   }
-  void gpu_task_started() const noexcept
-  {
-    if (execution_stats_) execution_stats_->gpu_task_started();
-  }
-  void gpu_task_completed() const noexcept
-  {
-    if (execution_stats_) execution_stats_->gpu_task_completed();
-  }
-  void tae_gpu_admission_waited() const noexcept
-  {
-    if (execution_stats_) execution_stats_->tae_gpu_admission_wait();
-  }
-  void tae_gpu_reservation_admitted(std::size_t bytes) const noexcept
-  {
-    if (execution_stats_) execution_stats_->tae_gpu_reservation(bytes);
-  }
+  void gpu_task_started() const noexcept;
+  void gpu_task_completed() const noexcept;
+  void tae_gpu_admission_waited() const noexcept;
+  void tae_gpu_reservation_admitted(std::size_t bytes) const noexcept;
 
  private:
   std::shared_ptr<embedding::execution_stats> execution_stats_;
