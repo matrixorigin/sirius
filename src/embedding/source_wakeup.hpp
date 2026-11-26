@@ -1,8 +1,11 @@
 /* Copyright 2026 Sirius Contributors. SPDX-License-Identifier: Apache-2.0 */
 #pragma once
-#include "embedding/buffer_budget.hpp"
+#include "embedding/capacity_waker.hpp"
 
+#include <exception>
 #include <functional>
+#include <mutex>
+#include <utility>
 
 namespace sirius::embedding {
 // One durable notification per source. dispatch only enqueues; it must not

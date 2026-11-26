@@ -74,4 +74,8 @@ namespace sirius::io {
 [[nodiscard]] std::unique_ptr<cucascade::io::datasource> open_datasource(
   std::shared_ptr<cucascade::io::ioctx> io_ctx, std::string path, cucascade::io::open_hint hint);
 
+/// Open a manifest-backed object with its known byte size.
+[[nodiscard]] std::unique_ptr<cucascade::io::datasource> open_datasource(
+  std::shared_ptr<cucascade::io::ioctx> io_ctx, std::string path, std::uint64_t known_size);
+
 }  // namespace sirius::io

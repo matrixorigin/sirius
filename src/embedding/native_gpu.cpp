@@ -120,7 +120,8 @@ class native_ingestible final : public op::scan::gpu_ingestible {
     ::cuda::stream_ref stream,
     bool,
     std::shared_ptr<const like_multiliteral_cache>,
-    expression_query_policy) override
+    expression_query_policy,
+    op::scan::scan_execution_context) override
   {
     auto const& split = dynamic_cast<native_split const&>(info);
     rmm::cuda_stream_view rmm_stream{stream};

@@ -2141,7 +2141,8 @@ std::unique_ptr<operator_data> sirius_physical_hash_join::execute_kept_build(
     }
     // Single writer: no other task touches this slot until BUILT is published below.
     auto const& build_ro = input_batches[1];
-    auto build_keys = prepare_join_keys(build_ro, right_key_col_indices, _hash_key_types, stream);
+    auto build_keys      = prepare_join_keys(
+      build_ro, right_key_col_indices, _hash_key_types, _right_exact_types, stream);
     if (auto const* ms = build_ro.get_memory_space(); ms) { slot.device_id = ms->get_device_id(); }
     auto const build_rows = build_keys.keys.num_rows();
     slot.kept_matched     = std::make_unique<rmm::device_uvector<std::uint8_t>>(
@@ -2173,8 +2174,8 @@ std::unique_ptr<operator_data> sirius_physical_hash_join::execute_kept_build(
   cudf::device_span<std::uint8_t> const flags{slot.kept_matched->data(), slot.kept_matched->size()};
   if (!flags.empty() && probe_full.num_rows() > 0) {
     // Mark the kept rows that match this probe batch, without materializing (probe, kept) pairs.
-    auto probe_keys =
-      prepare_join_keys(input_batches[0], left_key_col_indices, _hash_key_types, stream);
+    auto probe_keys = prepare_join_keys(
+      input_batches[0], left_key_col_indices, _hash_key_types, _left_exact_types, stream);
     std::unique_ptr<rmm::device_uvector<cudf::size_type>> matched;
     if (num_equality_conditions == conditions.size()) {
       auto probe_table = make_right_filtered_join(probe_keys.keys, compare_nulls(), stream);

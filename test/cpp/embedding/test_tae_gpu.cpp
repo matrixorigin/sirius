@@ -4,13 +4,14 @@
 #include "embedding/control.hpp"
 #include "embedding/tae_demand.hpp"
 #include "helper/type_conversions.hpp"
-#include "io/io_context.hpp"
 #include "op/scan/sirius_gpu_scan_operator_data.hpp"
+#include "op/scan/table_scan/split_validation.hpp"
 #include "op/scan/tae_gpu_ingestible.hpp"
 #include "scan/test_utils.hpp"
 
 #include <rmm/device_buffer.hpp>
 
+#include <cucascade/cudf/datasource.hpp>
 #include <cucascade/memory/reservation_aware_resource_adaptor.hpp>
 
 #include <array>
@@ -28,7 +29,7 @@ using namespace sirius::op::scan;
 using namespace std::chrono_literals;
 
 namespace {
-struct counted_object final : io::io_object {
+struct counted_object final : cucascade::io::io_object {
   std::string path;
   std::size_t bytes;
   counted_object(std::string p, std::size_t n) : path(std::move(p)), bytes(n) {}
@@ -39,25 +40,26 @@ struct counted_object final : io::io_object {
 
 // An instrumented sparse range backend: large-object tests never construct a
 // hidden full host payload in their fixture. Only the requested slice is filled.
-struct counted_io final : io::ioctx {
+struct counted_io final : cucascade::io::ioctx {
   std::size_t bytes{0};
   std::function<void(std::size_t, std::size_t, std::uint8_t*)> fill;
   std::atomic<std::size_t> reads{0}, largest_read{0};
   ~counted_io() override { pre_destroy(); }
-  io::io_context_type type() const noexcept override { return io::io_context_type::uring; }
+  cucascade::io::io_context_type type() const noexcept override
+  { return cucascade::io::io_context_type::uring; }
   void shutdown() noexcept override {}
   bool supports(std::string_view) const noexcept override { return true; }
   bool supports_device_read() const noexcept override { return false; }
   bool supports_host_to_device_read() const noexcept override { return false; }
   bool supports_vector_host_read() const noexcept override { return false; }
   bool supports_device_range_read() const noexcept override { return false; }
-  std::vector<cudf::io::text::byte_range_info> align_and_coalesce(
-    std::span<const cudf::io::text::byte_range_info> ranges,
+  std::vector<cucascade::io::byte_range> align_and_coalesce(
+    std::span<const cucascade::io::byte_range> ranges,
     std::optional<std::size_t>) const noexcept override
   {
     return {ranges.begin(), ranges.end()};
   }
-  std::size_t host_read_io(io::io_object const&,
+  std::size_t host_read_io(cucascade::io::io_object const&,
                            std::size_t offset,
                            std::size_t count,
                            std::uint8_t* target) override
@@ -68,26 +70,30 @@ struct counted_io final : io::ioctx {
     fill(offset, count, target);
     return count;
   }
-  exec::semi_future<std::size_t> host_read_async_io(io::io_object const& object,
-                                                    std::size_t offset,
-                                                    std::size_t count,
-                                                    std::uint8_t* target) noexcept override
+  cucascade::exec::semi_future<std::size_t> host_read_async_io(
+    cucascade::io::io_object const& object,
+    std::size_t offset,
+    std::size_t count,
+    std::uint8_t* target,
+    cucascade::io::io_priority) noexcept override
   {
     try {
-      return exec::make_semi_future<std::size_t>(host_read_io(object, offset, count, target));
+      return cucascade::exec::make_semi_future<std::size_t>(
+        host_read_io(object, offset, count, target));
     } catch (...) {
-      return exec::make_semi_future<std::size_t>(std::current_exception());
+      return cucascade::exec::make_semi_future<std::size_t>(std::current_exception());
     }
   }
-  exec::semi_future<std::size_t> mixed_readv_async_io(
-    io::io_object const&, std::vector<io::prepared_io_slice>&&) noexcept override
+  cucascade::exec::semi_future<std::size_t> mixed_readv_async_io(
+    cucascade::io::io_object const&,
+    std::vector<cucascade::io::prepared_io_slice>&&) noexcept override
   {
-    return exec::make_semi_future<std::size_t>(
+    return cucascade::exec::make_semi_future<std::size_t>(
       std::make_exception_ptr(std::logic_error("unexpected batched I/O in counted test backend")));
   }
 
  protected:
-  std::shared_ptr<io::io_object> create_io_object(std::string path) override
+  std::shared_ptr<cucascade::io::io_object> create_io_object(std::string path) override
   {
     return std::make_shared<counted_object>(std::move(path), bytes);
   }
@@ -455,7 +461,12 @@ TEST_CASE("TAE splits require matching contracts without foreign physical checks
 {
   tae_scan_info split;
   split.set_contract_payload(7, {}, {});
-  REQUIRE_NOTHROW(validate_split_for_gpu(7, {}, {}, split));
-  REQUIRE_THROWS(validate_split_for_gpu(8, {}, {}, split));
-  REQUIRE_THROWS(validate_split_for_gpu(7, check_bit(later_check::profile_per_file), {}, split));
+  auto validator = default_split_validator(materializer_kind::tae);
+  REQUIRE(validator);
+  auto validate = [&](scan_contract_id id, later_check_set required) {
+    validate_split_for_gpu(id, required, {}, split, *validator, 0, {});
+  };
+  REQUIRE_NOTHROW(validate(7, {}));
+  REQUIRE_THROWS(validate(8, {}));
+  REQUIRE_THROWS(validate(7, check_bit(later_check::profile_per_file)));
 }
