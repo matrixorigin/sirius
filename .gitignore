@@ -53,6 +53,7 @@ log_analysis/
 nsys_profiles/
 /log/
 .ai-helper/
+/.codegraph/
 
 .planning/
 
