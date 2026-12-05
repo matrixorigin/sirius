@@ -89,7 +89,9 @@ using pre_decline  = sirius::op::scan::pre_decline;
 pre_decline iceberg_decline(scan_reason reason,
                             std::string text,
                             scan_verdict verdict = scan_verdict::unsupported)
-{ return {verdict, reason, "iceberg_scan declines the GPU scan path: " + std::move(text)}; }
+{
+  return {verdict, reason, "iceberg_scan declines the GPU scan path: " + std::move(text)};
+}
 
 // The scheme of @p path when it names a remote object, else nullopt.
 std::optional<std::string> remote_scheme(std::string const& path)

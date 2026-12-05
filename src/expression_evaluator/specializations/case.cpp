@@ -16,6 +16,7 @@
 
 // sirius
 #include "numeric/decimal_functions.hpp"
+
 #include <cudf/cudf_utils.hpp>
 
 #include <expression/ast/node.hpp>

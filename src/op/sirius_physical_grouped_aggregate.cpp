@@ -16,9 +16,9 @@
 
 #include "op/sirius_physical_grouped_aggregate.hpp"
 
-#include "duckdb/common/assert.hpp"
 #include "config.hpp"
 #include "data/data_batch_utils.hpp"
+#include "duckdb/common/assert.hpp"
 #include "numeric/decimal_aggregate_layout.hpp"
 #include "op/aggregate/aggregate_op_util.hpp"
 #include "op/aggregate/gpu_aggregate_impl.hpp"

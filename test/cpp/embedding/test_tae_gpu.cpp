@@ -46,7 +46,9 @@ struct counted_io final : cucascade::io::ioctx {
   std::atomic<std::size_t> reads{0}, largest_read{0};
   ~counted_io() override { pre_destroy(); }
   cucascade::io::io_context_type type() const noexcept override
-  { return cucascade::io::io_context_type::uring; }
+  {
+    return cucascade::io::io_context_type::uring;
+  }
   void shutdown() noexcept override {}
   bool supports(std::string_view) const noexcept override { return true; }
   bool supports_device_read() const noexcept override { return false; }

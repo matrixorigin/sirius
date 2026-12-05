@@ -11,6 +11,7 @@
 #include <latch>
 #include <limits>
 #include <semaphore>
+#include <string_view>
 using namespace sirius::embedding;
 using namespace std::chrono_literals;
 namespace {
@@ -789,4 +790,155 @@ TEST_CASE("native pool rounding beyond the window preserves resource exhaustion"
   }
   CHECK(f.input->inspect().retained_bytes == 0);
   CHECK(f.input->inspect().filling_batches == 0);
+}
+
+namespace {
+// Presents storage in 7-byte spans so fixed-size records straddle spans.
+struct fragmented_storage : heap_storage {
+  using heap_storage::heap_storage;
+  void scan(std::size_t offset,
+            std::size_t bytes,
+            std::function<void(std::span<const std::byte>)> const& fn) const override
+  {
+    for (std::size_t at = 0; at < bytes; at += 7)
+      fn(std::span<const std::byte>{data}.subspan(offset + at,
+                                                  std::min<std::size_t>(7, bytes - at)));
+  }
+};
+struct fragmented_pool : heap_pool {
+  std::unique_ptr<input_storage> allocate(std::size_t n) override
+  {
+    return std::make_unique<fragmented_storage>(n);
+  }
+};
+std::shared_ptr<input_batch> publish_offsets(input_fixture& f,
+                                             std::vector<uint32_t> offsets,
+                                             std::string_view area,
+                                             uint64_t nulls,
+                                             uint32_t rows)
+{
+  auto data  = offsets.size() * 4;
+  auto batch = f.input->acquire(data + area.size() + 8, clock::now());
+  batch->write(0, std::as_bytes(std::span{offsets}));
+  batch->write(data, std::as_bytes(std::span{area.data(), area.size()}));
+  batch->write(data + area.size(), std::as_bytes(std::span{&nulls, 1}));
+  sirius_input_vector c{};
+  c.vector_class = SIRIUS_VECTOR_STRING_OFFSETS;
+  c.data_bytes   = data;
+  c.area_offset  = data;
+  c.area_bytes   = area.size();
+  c.null_offset  = data + area.size();
+  c.null_bytes   = 8;
+  f.input->publish(batch, rows, {&c, 1});
+  return batch;
+}
+}  // namespace
+
+TEST_CASE("native string offsets validate ranges and summarize without per-row reads",
+          "[native_input]")
+{
+  {
+    input_fixture f({61, 0, 0, 1}, 256, input_target, 4, std::make_shared<fragmented_pool>());
+    // Row 1 is NULL and empty; bit 5 lies past the last row and is ignored.
+    auto batch = publish_offsets(f, {0, 2, 2, 5, 9}, "abcdefghi", 0b100010, 4);
+    CHECK(batch->summaries[0].chars == 9);
+    CHECK(batch->summaries[0].nulls == 1);
+    CHECK(batch->expanded_bytes == 4 * 5 + 9);
+    CHECK(batch->string_range(0, 2) == std::pair<std::size_t, std::size_t>{20 + 2, 3});
+    CHECK(batch->string_range(0, 1) == std::pair<std::size_t, std::size_t>{0, 0});
+  }
+  {
+    input_fixture f({61, 0, 0, 0}, 256);
+    CHECK(publish_offsets(f, {4, 5, 7}, "xxxxabc", 0, 2)->summaries[0].chars == 3);
+  }
+  auto rejects = [](std::vector<uint32_t> offsets,
+                    std::string_view area,
+                    uint64_t nulls,
+                    uint32_t rows,
+                    uint32_t nullable = 1) {
+    input_fixture f({61, 0, 0, nullable}, 256);
+    REQUIRE_THROWS_AS(publish_offsets(f, std::move(offsets), area, nulls, rows), failure);
+  };
+  rejects({0, 3, 2}, "abc", 0, 2);      // not monotonic
+  rejects({0, 2, 4}, "abc", 0, 2);      // past the area
+  rejects({0, 1, 3}, "abc", 0b10, 2);   // NULL row with bytes
+  rejects({0, 1, 1}, "a", 0b10, 2, 0);  // NULL in a nonnullable column
+  {
+    input_fixture f({61, 0, 0, 1}, 256);
+    auto batch = f.input->acquire(8, clock::now());
+    sirius_input_vector c{};
+    c.vector_class = SIRIUS_VECTOR_STRING_OFFSETS;
+    c.data_bytes   = 8;  // two rows need three offsets
+    REQUIRE_THROWS_AS(f.input->publish(batch, 2, {&c, 1}), failure);
+  }
+  {
+    input_fixture f;  // an int64 column cannot use string offsets
+    auto batch = f.input->acquire(16, clock::now());
+    sirius_input_vector c{};
+    c.vector_class = SIRIUS_VECTOR_STRING_OFFSETS;
+    c.data_bytes   = 16;
+    REQUIRE_THROWS_AS(f.input->publish(batch, 1, {&c, 1}), failure);
+  }
+}
+
+TEST_CASE("native varlena validation assembles descriptors across storage spans", "[native_input]")
+{
+  input_fixture f({61, 0, 0, 1}, 256, input_target, 4, std::make_shared<fragmented_pool>());
+  auto batch = f.input->acquire(88, clock::now());
+  std::array<std::byte, 88> bytes{};
+  bytes[0] = std::byte{3};
+  std::memcpy(bytes.data() + 1, "abc", 3);
+  uint32_t external[3]{UINT32_MAX, 0, 5};
+  std::memcpy(bytes.data() + 24, external, sizeof(external));
+  std::memset(bytes.data() + 48, 0xff, 24);  // NULL garbage is never interpreted
+  std::memcpy(bytes.data() + 72, "hello", 5);
+  bytes[80] = std::byte{0b100};
+  batch->write(0, bytes);
+  sirius_input_vector c{};
+  c.data_bytes  = 72;
+  c.area_offset = 72;
+  c.area_bytes  = 5;
+  c.null_offset = 80;
+  c.null_bytes  = 8;
+  f.input->publish(batch, 3, {&c, 1});
+  CHECK(batch->summaries[0].chars == 8);
+  CHECK(batch->summaries[0].nulls == 1);
+}
+
+TEST_CASE("native pressure keeps coalescing while a unit is in flight",
+          "[native_input][input_coalescing]")
+{
+  // Three rounded leases fill the window.
+  input_fixture f({23, 0, 0, 1}, 600, 512, 128, std::make_shared<rounded_pool>());
+  auto fill = [&](std::shared_ptr<input_batch> lease, int64_t value) {
+    lease->write(0, {reinterpret_cast<std::byte*>(&value), sizeof(value)});
+    sirius_input_vector column{};
+    column.data_bytes = sizeof(value);
+    f.input->publish(lease, 1, {&column, 1});
+  };
+  auto exhausted = [&] {
+    try {
+      (void)f.input->acquire(8, clock::now());
+      FAIL("a full window must reject acquisition");
+    } catch (failure const& e) {
+      CHECK(e.error.code == SIRIUS_TIMEOUT);
+    }
+  };
+  publish_ints(f, 1);
+  auto first = f.input->acquire(8, clock::now()), second = f.input->acquire(8, clock::now());
+  exhausted();
+  REQUIRE(f.input->ready());  // nothing in flight: pressure flushes the queue
+  auto unit = f.input->claim();
+  REQUIRE(unit);
+  CHECK(unit->rows == 1);
+  fill(first, 1);
+  exhausted();
+  CHECK_FALSE(f.input->ready());  // the in-flight unit returns credit instead
+  fill(second, 2);
+  CHECK_FALSE(f.input->claim());
+  unit.reset();
+  REQUIRE(f.input->ready());
+  unit = f.input->claim();
+  REQUIRE(unit);
+  CHECK(unit->rows == 2);  // one coalesced unit, not one per publication
 }

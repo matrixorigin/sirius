@@ -2,6 +2,7 @@
 #include "embedding/input.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstring>
 #include <limits>
@@ -25,7 +26,55 @@ T load(input_storage const& data, std::size_t offset)
   data.read(offset, {reinterpret_cast<std::byte*>(&value), sizeof(value)});
   return value;
 }
+template <class T>
+T load(const std::byte* p)
+{
+  T value;
+  std::memcpy(&value, p, sizeof(value));
+  return value;
+}
+// Calls fn(record, index) for each of count consecutive Size-byte records at
+// offset. A record split across storage blocks is assembled in a carry buffer.
+template <std::size_t Size, class F>
+void for_each_record(input_storage const& data, std::size_t offset, std::size_t count, F&& fn)
+{
+  std::array<std::byte, Size> carry;
+  std::size_t held = 0, index = 0;
+  data.scan(offset, count * Size, [&](std::span<const std::byte> chunk) {
+    if (held) {
+      auto take = std::min(Size - held, chunk.size());
+      std::memcpy(carry.data() + held, chunk.data(), take);
+      held += take;
+      chunk = chunk.subspan(take);
+      if (held < Size) return;
+      fn(carry.data(), index++);
+      held = 0;
+    }
+    auto whole = chunk.size() / Size;
+    for (std::size_t i = 0; i < whole; ++i)
+      fn(chunk.data() + i * Size, index++);
+    chunk = chunk.subspan(whole * Size);
+    if (!chunk.empty()) {
+      std::memcpy(carry.data(), chunk.data(), chunk.size());
+      held = chunk.size();
+    }
+  });
+}
 }  // namespace
+void input_storage::scan(std::size_t offset,
+                         std::size_t bytes,
+                         std::function<void(std::span<const std::byte>)> const& fn) const
+{
+  range(offset, bytes, size());
+  std::array<std::byte, 64u << 10> buffer;
+  while (bytes) {
+    auto count = std::min(bytes, buffer.size());
+    read(offset, {buffer.data(), count});
+    fn({buffer.data(), count});
+    offset += count;
+    bytes -= count;
+  }
+}
 void input_storage::initialize(std::size_t bytes)
 {
   range(0, bytes, size());
@@ -121,6 +170,12 @@ std::pair<std::size_t, std::size_t> input_batch::string_range(std::size_t column
 {
   if (is_null(column, row)) return {0, 0};
   auto const& c = columns[column];
+  if (c.vector_class == SIRIUS_VECTOR_STRING_OFFSETS) {
+    // Publication proved the offsets monotonic and bounded by the area.
+    auto at    = c.data_offset + static_cast<std::size_t>(row) * 4;
+    auto first = load<uint32_t>(*storage, at);
+    return {c.area_offset + first, load<uint32_t>(*storage, at + 4) - first};
+  }
   if (c.vector_class == SIRIUS_VECTOR_CONSTANT) row = 0;
   auto start  = c.data_offset + static_cast<std::size_t>(row) * 24;
   auto length = load<uint8_t>(*storage, start);
@@ -262,31 +317,86 @@ void native_input::publish(std::shared_ptr<input_batch> const& batch,
   batch->expanded_bytes = schema.empty() ? rows : 0;
   batch->rows           = rows;
   for (std::size_t k = 0; k < columns.size(); ++k) {
-    auto const& c = columns[k];
-    require(c.reserved == 0 && c.vector_class <= SIRIUS_VECTOR_NULL, "invalid native vector class");
+    auto const& c     = columns[k];
+    auto const string = input_string_type(schema[k].oid);
+    auto const flat =
+      c.vector_class == SIRIUS_VECTOR_FLAT || c.vector_class == SIRIUS_VECTOR_STRING_OFFSETS;
+    require(c.reserved == 0 && c.vector_class <= SIRIUS_VECTOR_STRING_OFFSETS,
+            "invalid native vector class");
+    require(c.vector_class != SIRIUS_VECTOR_STRING_OFFSETS || string,
+            "string offsets require a string column");
     range(c.data_offset, c.data_bytes, batch->payload_bytes);
     range(c.area_offset, c.area_bytes, batch->payload_bytes);
     range(c.null_offset, c.null_bytes, batch->payload_bytes);
-    auto physical_rows = c.vector_class == SIRIUS_VECTOR_FLAT ? rows : (rows ? 1u : 0u);
-    require(
-      c.vector_class == SIRIUS_VECTOR_NULL ||
-        c.data_bytes >= static_cast<std::size_t>(physical_rows) * input_element_size(schema[k].oid),
-      "truncated native column values");
+    auto physical_rows = flat ? rows : (rows ? 1u : 0u);
+    auto const values =
+      c.vector_class == SIRIUS_VECTOR_STRING_OFFSETS
+        ? (static_cast<std::size_t>(physical_rows) + 1) * 4
+        : static_cast<std::size_t>(physical_rows) * input_element_size(schema[k].oid);
+    require(c.vector_class == SIRIUS_VECTOR_NULL || c.data_bytes >= values,
+            "truncated native column values");
     require(c.null_bytes % 8 == 0 &&
               c.null_bytes <= ((static_cast<uint64_t>(physical_rows) + 63) / 64) * 8,
             "invalid native null bitmap length");
-    for (uint32_t r = 0; r < physical_rows; ++r) {
-      auto null = batch->is_null(k, r);
-      require(schema[k].nullable || !null, "NULL in nonnullable native column");
-      batch->summaries[k].nulls += null;
-      if (input_string_type(schema[k].oid)) {
-        auto [offset, size] = batch->string_range(k, r);
-        if (size > input_window - 8)
-          throw failure(SIRIUS_RESOURCE_EXHAUSTED, "native row exceeds expanded limit");
-        batch->summaries[k].chars += size;
+    auto& summary = batch->summaries[k];
+    if (c.vector_class == SIRIUS_VECTOR_NULL) {
+      summary.nulls = physical_rows;
+      require(schema[k].nullable || summary.nulls == 0, "NULL in nonnullable native column");
+    } else {
+      // Rows past the bitmap are valid. Bits past the last row are ignored.
+      std::vector<uint64_t> words(c.null_bytes / 8);
+      if (!words.empty())
+        batch->storage->read(c.null_offset, std::as_writable_bytes(std::span{words}));
+      for (std::size_t w = 0; w < words.size(); ++w) {
+        auto bits = words[w];
+        auto base = w * 64;
+        if (base >= physical_rows) break;
+        if (physical_rows - base < 64) bits &= (uint64_t{1} << (physical_rows - base)) - 1;
+        summary.nulls += std::popcount(bits);
+      }
+      require(schema[k].nullable || summary.nulls == 0, "NULL in nonnullable native column");
+      auto null = [&](std::size_t r) {
+        return r / 64 < words.size() && ((words[r / 64] >> (r % 64)) & 1u);
+      };
+      if (string && c.vector_class == SIRIUS_VECTOR_STRING_OFFSETS) {
+        uint32_t first = 0, previous = 0;
+        for_each_record<4>(
+          *batch->storage,
+          c.data_offset,
+          static_cast<std::size_t>(physical_rows) + 1,
+          [&](const std::byte* p, std::size_t r) {
+            auto offset = load<uint32_t>(p);
+            if (r == 0) {
+              first = previous = offset;
+              return;
+            }
+            require(offset >= previous, "native string offsets are not monotonic");
+            if (offset - previous > input_window - 8)
+              throw failure(SIRIUS_RESOURCE_EXHAUSTED, "native row exceeds expanded limit");
+            require(offset == previous || !null(r - 1), "NULL native string row is not empty");
+            previous = offset;
+          });
+        range(first, previous - first, c.area_bytes);
+        summary.chars = previous - first;
+      } else if (string) {
+        for_each_record<24>(
+          *batch->storage, c.data_offset, physical_rows, [&](const std::byte* p, std::size_t r) {
+            if (null(r)) return;
+            auto length = load<uint8_t>(p);
+            if (length <= 23) {
+              summary.chars += length;
+              return;
+            }
+            require(load<uint32_t>(p) == UINT32_MAX, "invalid native varlena tag");
+            auto offset = load<uint32_t>(p + 4), size = load<uint32_t>(p + 8);
+            range(offset, size, c.area_bytes);
+            if (size > input_window - 8)
+              throw failure(SIRIUS_RESOURCE_EXHAUSTED, "native row exceeds expanded limit");
+            summary.chars += size;
+          });
       }
     }
-    if (c.vector_class != SIRIUS_VECTOR_FLAT) {
+    if (!flat) {
       batch->summaries[k].chars *= rows;
       batch->summaries[k].nulls *= rows;
     }
@@ -374,9 +484,14 @@ bool native_input::ready_locked() const
     rows += queue_[i]->rows - (i == 0 ? front_row_ : 0);
     if (bytes >= target_ || rows >= INT32_MAX) break;
   }
-  if (!eos_ && !pressure_ && !capacity_waiters_ && queue_.size() < 128 && bytes < target_ &&
-      rows < INT32_MAX)
-    return false;
+  if (!eos_ && queue_.size() < 128 && bytes < target_ && rows < INT32_MAX) {
+    if (!pressure_ && !capacity_waiters_) return false;
+    // Pressure means a full window. A unit already in flight returns window
+    // credit when it completes and wakes this input, so keep coalescing:
+    // with several producers some are always waiting, and flushing on every
+    // publication would turn each one into its own tiny GPU unit.
+    if (expanded_.inspect().leases) return false;
+  }
   auto credit = expanded_.inspect();
   auto needed = static_cast<std::size_t>(std::min<unsigned __int128>(bytes, target_));
   return credit.leases < 128 && needed <= input_window - credit.bytes;

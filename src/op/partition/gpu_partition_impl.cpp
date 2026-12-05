@@ -19,9 +19,8 @@
 #include "cudf/hugeint_carrier.hpp"
 #include "data/data_batch_utils.hpp"
 #include "helper/numeric_narrowing.hpp"
-#include "op/aggregate/aggregate_op_util.hpp"
-#include "helper/numeric_narrowing.hpp"
 #include "numeric/decimal_aggregate_gpu.hpp"
+#include "op/aggregate/aggregate_op_util.hpp"
 #include "op/key_preparation.hpp"
 
 #include <cudf/binaryop.hpp>

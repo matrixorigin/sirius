@@ -317,18 +317,17 @@ void synchronize_after_exception(::cuda::stream_ref stream, const sirius_pipelin
   }
 }
 
-void run_one_operator(
-  op::sirius_physical_operator& op,
-  op::operator_data& operator_input_data,
-  std::unique_ptr<op::operator_data>& materialized_input_data,
-  std::unique_ptr<op::operator_data>& operator_output_data,
-  ::cuda::stream_ref stream,
-  const sirius_pipeline* pipeline,
-  uint64_t task_id,
-  op::delivery_metadata delivery,
-  size_t num_operators,
-  cucascade::memory::reservation_aware_resource_adaptor* allocator,
-  cucascade::memory::memory_space const* host_staging_space)
+void run_one_operator(op::sirius_physical_operator& op,
+                      op::operator_data& operator_input_data,
+                      std::unique_ptr<op::operator_data>& materialized_input_data,
+                      std::unique_ptr<op::operator_data>& operator_output_data,
+                      ::cuda::stream_ref stream,
+                      const sirius_pipeline* pipeline,
+                      uint64_t task_id,
+                      op::delivery_metadata delivery,
+                      size_t num_operators,
+                      cucascade::memory::reservation_aware_resource_adaptor* allocator,
+                      cucascade::memory::memory_space const* host_staging_space)
 {
   log_operator_data(op, operator_input_data, pipeline, task_id, "executing on");
 
@@ -602,8 +601,7 @@ std::unique_ptr<op::operator_data> gpu_pipeline_task::compute_task(::cuda::strea
                                      thrust::cuda_category(),
                                      "injected GPU task launch failure");
       }
-      if (auto* scan_input =
-            dynamic_cast<op::scan::scan_operator_input*>(_in_flight_data.get())) {
+      if (auto* scan_input = dynamic_cast<op::scan::scan_operator_input*>(_in_flight_data.get())) {
         scan_input->execution.attempt = uint64_t{local_state.retry_count} + 1;
         // Retry tasks retain the original task identity; allocator addresses
         // can be reused by a later input in the same scan.
@@ -910,7 +908,8 @@ void gpu_pipeline_task::execute(::cuda::stream_ref stream)
       throw oom_reschedule_exception(
         std::move(_in_flight_data),
         local_state._start_operator_index,
-        std::string("HOST staging exhausted while preparing batches for processing: ") + oom.what());
+        std::string("HOST staging exhausted while preparing batches for processing: ") +
+          oom.what());
     } catch (const rmm::out_of_memory& oom) {
       auto peak_bytes = allocator->get_peak_allocated_bytes(stream);
       std::optional<std::size_t> retry_requested_bytes;

@@ -720,8 +720,10 @@ try {
   telemetry.engine_name        = user.telemetry.engine_name.get();
   telemetry.nvtx_injection_lib = user.telemetry.nvtx_injection_lib.get();
 
-  settings._embedding_config.metadata_capacity_bytes = user.embedding.metadata_capacity_bytes.get().count();
-  settings._embedding_config.tae_host_staging_bytes = user.embedding.tae_host_staging_bytes.get().count();
+  settings._embedding_config.metadata_capacity_bytes =
+    user.embedding.metadata_capacity_bytes.get().count();
+  settings._embedding_config.tae_host_staging_bytes =
+    user.embedding.tae_host_staging_bytes.get().count();
 
   auto const& c                             = user.compression;
   auto& compression                         = settings._compression_config;

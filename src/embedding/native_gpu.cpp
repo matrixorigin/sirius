@@ -28,6 +28,21 @@ struct pool_storage final : input_storage {
       bytes = bytes.subspan(count);
     }
   }
+  void scan(std::size_t offset,
+            std::size_t bytes,
+            std::function<void(std::span<const std::byte>)> const& fn) const override
+  {
+    if (offset > size() || bytes > size() - offset)
+      throw failure(SIRIUS_INVALID_ARGUMENT, "native pool read outside lease");
+    while (bytes) {
+      auto block  = (*blocks)[offset / blocks->block_size()];
+      auto within = offset % blocks->block_size();
+      auto count  = std::min(bytes, block.size() - within);
+      fn(std::span<const std::byte>{block.data() + within, count});
+      offset += count;
+      bytes -= count;
+    }
+  }
   void visit(std::function<void(std::size_t, std::span<std::byte>)> const& fn) override
   {
     std::size_t offset = 0;
