@@ -29,6 +29,8 @@
 #include <atomic>
 #include <cstring>
 #include <future>
+#include <optional>
+#include <string>
 #include <thread>
 
 using namespace sirius::embedding;
@@ -603,4 +605,106 @@ TEST_CASE("native GPU scalar decoding preserves bits nulls constants and epochs"
     input->discard();
     CHECK(input->inspect().retained_bytes == 0);
   }
+}
+
+TEST_CASE("native GPU string-offsets decoding preserves rows across slices and NULLs",
+          "[native_gpu]")
+{
+  auto config  = sirius::parsed_sirius_config::from_file(std::string(SIRIUS_PROJECT_ROOT) +
+                                                        "/test/cpp/scan/memory.yaml");
+  auto context = duckdb::make_shared_ptr<duckdb::SiriusContext>();
+  context->initialize(config);
+  auto& manager = context->get_memory_manager();
+  auto* host    = const_cast<cucascade::memory::memory_space*>(
+    manager.get_memory_spaces_for_tier(cucascade::memory::Tier::HOST).front());
+  auto* gpu = manager.get_memory_spaces_for_tier(cucascade::memory::Tier::GPU).front();
+  rmm::cuda_stream stream;
+  // A small target splits the input into several units: one starts partway
+  // into a batch, and one spans two batches.
+  auto input = std::make_shared<native_input>(3,
+                                              std::vector<sirius_input_column>{{61, 0, 0, 1}},
+                                              std::stop_token{},
+                                              clock::now() + 30s,
+                                              input_window,
+                                              128,
+                                              nullptr,
+                                              100);
+  input->activate(make_native_input_pool(*host));
+  std::vector<std::optional<std::string>> expected;
+  // Offsets are relative to the area and do not start at 0. NULL rows and
+  // empty strings are both empty; only the validity bit tells them apart.
+  auto publish = [&](std::string_view prefix, std::vector<std::optional<std::string>> rows) {
+    std::string area(prefix);
+    std::vector<uint32_t> offsets{static_cast<uint32_t>(area.size())};
+    uint64_t nulls = 0;
+    for (std::size_t r = 0; r < rows.size(); ++r) {
+      if (rows[r])
+        area += *rows[r];
+      else
+        nulls |= uint64_t{1} << r;
+      offsets.push_back(static_cast<uint32_t>(area.size()));
+      expected.push_back(rows[r]);
+    }
+    auto data = offsets.size() * 4;
+    std::vector<std::byte> raw(data + area.size() + 8);
+    std::memcpy(raw.data(), offsets.data(), data);
+    std::memcpy(raw.data() + data, area.data(), area.size());
+    std::memcpy(raw.data() + data + area.size(), &nulls, 8);
+    auto batch = input->acquire(raw.size(), clock::now());
+    batch->write(0, raw);
+    sirius_input_vector v{};
+    v.vector_class = SIRIUS_VECTOR_STRING_OFFSETS;
+    v.data_bytes   = data;
+    v.area_offset  = data;
+    v.area_bytes   = area.size();
+    v.null_offset  = data + area.size();
+    v.null_bytes   = 8;
+    input->publish(batch, static_cast<uint32_t>(rows.size()), {&v, 1});
+  };
+  publish("pad", {"a", std::nullopt, "hello", "xy", "", "world!"});
+  publish("zz", {"gpu", std::nullopt, "end"});
+  input->finish();
+  std::vector<std::optional<std::string>> decoded;
+  bool sliced = false, spanned = false;
+  while (auto unit = input->claim()) {
+    if (unit->rows == 0) break;
+    spanned = spanned || unit->slices.size() > 1;
+    for (auto const& slice : unit->slices)
+      sliced = sliced || slice.begin > 0;
+    auto table   = convert_native_input(*unit, input->schema, *gpu, stream.view());
+    auto strings = cudf::strings_column_view(table->view().column(0));
+    auto rows    = static_cast<std::size_t>(table->num_rows());
+    REQUIRE(rows == unit->rows);
+    std::vector<char> chars(strings.chars_size(stream.view()));
+    std::vector<int32_t> offsets(rows + 1);
+    std::vector<uint32_t> mask((rows + 31) / 32, UINT32_MAX);  // no mask: all valid
+    cudaMemcpyAsync(offsets.data(),
+                    strings.offsets().data<int32_t>(),
+                    offsets.size() * 4,
+                    cudaMemcpyDeviceToHost,
+                    stream.value());
+    if (strings.null_mask())
+      cudaMemcpyAsync(
+        mask.data(), strings.null_mask(), mask.size() * 4, cudaMemcpyDeviceToHost, stream.value());
+    if (!chars.empty())
+      cudaMemcpyAsync(chars.data(),
+                      strings.chars_begin(stream.view()),
+                      chars.size(),
+                      cudaMemcpyDeviceToHost,
+                      stream.value());
+    stream.synchronize();
+    for (std::size_t r = 0; r < rows; ++r) {
+      if (!((mask[r / 32] >> (r % 32)) & 1u)) {
+        CHECK(offsets[r + 1] == offsets[r]);
+        decoded.emplace_back(std::nullopt);
+      } else
+        decoded.emplace_back(std::string(chars.data() + offsets[r], offsets[r + 1] - offsets[r]));
+    }
+  }
+  CHECK(sliced);
+  CHECK(spanned);
+  CHECK(decoded == expected);
+  input->stop();
+  input->discard();
+  CHECK(input->inspect().retained_bytes == 0);
 }

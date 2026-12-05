@@ -66,7 +66,8 @@ void input_storage::scan(std::size_t offset,
                          std::function<void(std::span<const std::byte>)> const& fn) const
 {
   range(offset, bytes, size());
-  std::array<std::byte, 64u << 10> buffer;
+  // On the heap: producers may publish from threads with small stacks.
+  std::vector<std::byte> buffer(std::min<std::size_t>(bytes, 64u << 10));
   while (bytes) {
     auto count = std::min(bytes, buffer.size());
     read(offset, {buffer.data(), count});
@@ -354,10 +355,17 @@ void native_input::publish(std::shared_ptr<input_batch> const& batch,
         if (physical_rows - base < 64) bits &= (uint64_t{1} << (physical_rows - base)) - 1;
         summary.nulls += std::popcount(bits);
       }
-      require(schema[k].nullable || summary.nulls == 0, "NULL in nonnullable native column");
       auto null = [&](std::size_t r) {
         return r / 64 < words.size() && ((words[r / 64] >> (r % 64)) & 1u);
       };
+      // A string column is checked row by row, in the order the per-row
+      // validation always used, so a batch with several faults reports the
+      // first row's. Other columns have no per-row checks besides NULLs.
+      auto nonnull = [&](std::size_t r) {
+        require(schema[k].nullable || !null(r), "NULL in nonnullable native column");
+      };
+      if (!string)
+        require(schema[k].nullable || summary.nulls == 0, "NULL in nonnullable native column");
       if (string && c.vector_class == SIRIUS_VECTOR_STRING_OFFSETS) {
         uint32_t first = 0, previous = 0;
         for_each_record<4>(
@@ -365,22 +373,26 @@ void native_input::publish(std::shared_ptr<input_batch> const& batch,
           c.data_offset,
           static_cast<std::size_t>(physical_rows) + 1,
           [&](const std::byte* p, std::size_t r) {
+            // Offset r ends row r - 1. Every malformed descriptor is
+            // INVALID_ARGUMENT before a row's size can exhaust resources.
             auto offset = load<uint32_t>(p);
+            if (r) nonnull(r - 1);
+            require(offset >= previous, "native string offsets are not monotonic");
+            require(offset <= c.area_bytes, "native string offset outside area");
             if (r == 0) {
               first = previous = offset;
               return;
             }
-            require(offset >= previous, "native string offsets are not monotonic");
+            require(offset == previous || !null(r - 1), "NULL native string row is not empty");
             if (offset - previous > input_window - 8)
               throw failure(SIRIUS_RESOURCE_EXHAUSTED, "native row exceeds expanded limit");
-            require(offset == previous || !null(r - 1), "NULL native string row is not empty");
             previous = offset;
           });
-        range(first, previous - first, c.area_bytes);
         summary.chars = previous - first;
       } else if (string) {
         for_each_record<24>(
           *batch->storage, c.data_offset, physical_rows, [&](const std::byte* p, std::size_t r) {
+            nonnull(r);
             if (null(r)) return;
             auto length = load<uint8_t>(p);
             if (length <= 23) {
