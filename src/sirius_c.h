@@ -78,7 +78,15 @@ typedef struct sirius_input_column {
   uint32_t nullable;
 } sirius_input_column;
 
-enum { SIRIUS_VECTOR_FLAT = 0, SIRIUS_VECTOR_CONSTANT = 1, SIRIUS_VECTOR_NULL = 2 };
+/* SIRIUS_VECTOR_STRING_OFFSETS is a flat string column: data holds rows + 1
+ * little-endian uint32 offsets into area, and row r is area[offsets[r],
+ * offsets[r + 1]). NULL rows are empty. Requires SIRIUS_CAP_MO_STRING_OFFSETS. */
+enum {
+  SIRIUS_VECTOR_FLAT           = 0,
+  SIRIUS_VECTOR_CONSTANT       = 1,
+  SIRIUS_VECTOR_NULL           = 2,
+  SIRIUS_VECTOR_STRING_OFFSETS = 3
+};
 typedef struct sirius_input_vector {
   uint32_t vector_class;
   uint32_t reserved;
@@ -164,7 +172,8 @@ enum {
   SIRIUS_CAP_MO_INPUT            = 2u,
   SIRIUS_CAP_TAE_INPUT           = 4u,
   SIRIUS_CAP_NATIVE_RESULTS      = 8u,
-  SIRIUS_CAP_MO_EXACT_DECIMAL_V1 = 16u
+  SIRIUS_CAP_MO_EXACT_DECIMAL_V1 = 16u,
+  SIRIUS_CAP_MO_STRING_OFFSETS   = 32u
 };
 
 typedef struct sirius_error {

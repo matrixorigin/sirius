@@ -22,6 +22,11 @@ struct input_storage {
   void write(std::size_t offset, std::span<const std::byte> bytes);
   void initialize(std::size_t bytes);
   virtual void read(std::size_t offset, std::span<std::byte> bytes) const;
+  // Presents [offset, offset + bytes) as consecutive read-only spans, without
+  // copying where the storage allows it. The default copies through read().
+  virtual void scan(std::size_t offset,
+                    std::size_t bytes,
+                    std::function<void(std::span<const std::byte>)> const& fn) const;
 };
 struct input_pool {
   virtual ~input_pool()                                              = default;

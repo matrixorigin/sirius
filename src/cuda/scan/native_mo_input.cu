@@ -39,6 +39,12 @@ __device__ const uint8_t* string_data(device_slice const& d, uint32_t row, uint3
     length = 0;
     return nullptr;
   }
+  if (d.column.vector_class == SIRIUS_VECTOR_STRING_OFFSETS) {
+    auto p     = d.base + d.column.data_offset + uint64_t(row) * 4;
+    auto first = u32(p);
+    length     = u32(p + 4) - first;
+    return d.base + d.column.area_offset + first;
+  }
   if (d.column.vector_class == SIRIUS_VECTOR_CONSTANT) row = 0;
   auto p = d.base + d.column.data_offset + uint64_t(row) * 24;
   if (p[0] <= 23) {
