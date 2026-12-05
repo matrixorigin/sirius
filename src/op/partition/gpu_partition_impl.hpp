@@ -72,9 +72,9 @@ class gpu_partition_impl {
     int num_partitions,
     ::cuda::stream_ref stream,
     cucascade::memory::memory_space& memory_space,
-    const telemetry::batch_telemetry_info& telemetry_info = {},
-    uint32_t seed                                         = cudf::DEFAULT_HASH_SEED,
-    bool preserve_input_order                             = false,
+    const telemetry::batch_telemetry_info& telemetry_info    = {},
+    uint32_t seed                                            = cudf::DEFAULT_HASH_SEED,
+    bool preserve_input_order                                = false,
     const std::vector<mo_decimal::decimal_type>& exact_types = {});
 
   /// Overload without cast types (all keys hashed as-is). Kept for backward compatibility.

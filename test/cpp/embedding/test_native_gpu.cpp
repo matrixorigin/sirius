@@ -49,7 +49,9 @@ class checking_sink final : public sirius::op::sirius_physical_operator {
   {
   }
   sirius::OrderPreservationType output_order_preservation() const override
-  { return sirius::OrderPreservationType::NO_ORDER; }
+  {
+    return sirius::OrderPreservationType::NO_ORDER;
+  }
   bool is_sink() const override { return true; }
   std::unique_ptr<sirius::op::operator_data> execute(sirius::op::operator_data const& data,
                                                      ::cuda::stream_ref) override

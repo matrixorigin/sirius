@@ -16,12 +16,11 @@
 
 #include "op/scan/table_scan/split_validation.hpp"
 
+#include "embedding/native_gpu.hpp"
 #include "op/scan/duckdb_native_gpu_ingestible.hpp"
 #include "op/scan/parquet_gpu_ingestible.hpp"  // IWYU pragma: keep
-#include "transparent/replay_admission.hpp"
-
-#include "embedding/native_gpu.hpp"
 #include "op/scan/tae_gpu_ingestible.hpp"
+#include "transparent/replay_admission.hpp"
 
 #include <duckdb/storage/single_file_block_manager.hpp>
 
@@ -48,7 +47,8 @@ class external_input_validator final : public split_validator {
   {
     if (context.required.any() || context.key || !split.certificates().empty() ||
         !split.dependencies().empty())
-      fail(context.contract, "external input carries unsupported physical checks", context.required);
+      fail(
+        context.contract, "external input carries unsupported physical checks", context.required);
     return {};
   }
 

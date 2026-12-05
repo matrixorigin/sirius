@@ -583,7 +583,9 @@ sirius_physical_hash_join::sirius_physical_hash_join(
       _prepared_keys.push_back({static_cast<cudf::size_type>(left_ref.column_index),
                                 static_cast<cudf::size_type>(right_ref.column_index),
                                 type,
-                                hash_key, left_exact, right_exact});
+                                hash_key,
+                                left_exact,
+                                right_exact});
     }
     if (!hash_key) { continue; }
     is_all_inequality_join = false;

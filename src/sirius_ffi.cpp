@@ -46,36 +46,32 @@
 #include "from_substrait.hpp"             // duckdb::SubstraitToDuckDB (compiled into libsirius)
 #include "helper/type_conversions.hpp"    // sirius::from_duckdb
 #include "log/logging.hpp"                // SIRIUS_LOG_INFO
-#include "object_store_scope/registry.hpp"
-#include "object_store_scope/scope.hpp"
-#include "object_store_scope/settings.hpp"
-#include "object_store_scope/validation.hpp"
-#include "planner/substrait_scan_ranges.hpp"  // sirius::planner::scan_byte_ranges_state
 #include "numeric/decimal_aggregate_bind.hpp"
 #include "numeric/decimal_functions.hpp"
 #include "numeric/decimal_import.hpp"
 #include "numeric/decimal_plan.hpp"
+#include "object_store_scope/registry.hpp"
+#include "object_store_scope/scope.hpp"
+#include "object_store_scope/settings.hpp"
+#include "object_store_scope/validation.hpp"
 #include "parquet_extension.hpp"  // duckdb::ParquetExtension
 #include "pipeline/gpu_stream_quiescence_error.hpp"
 #include "planner/sirius_physical_plan_generator.hpp"  // sirius::planner::sirius_physical_plan_generator
+#include "planner/substrait_scan_ranges.hpp"           // sirius::planner::scan_byte_ranges_state
 #include "planner/unsupported_optimizers.hpp"
 #include "sirius/ffi.hpp"
 #include "sirius_config.hpp"   // sirius::sirius_config
 #include "sirius_context.hpp"  // duckdb::SiriusContext
 #include "sirius_ffi_testing.hpp"
-
-#include <algorithm>
-#include <array>
-#include <chrono>
-#include <cstdint>
-#include <cstdlib>
 #include "sirius_interface.hpp"
 #include "substrait/plan.pb.h"
 #include "tae_types.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <map>
@@ -258,10 +254,11 @@ void refuse_remote_reads(const std::vector<std::string>& remote_paths,
 
 // Lower a Substrait plan to a bound+optimized DuckDB LogicalOperator. `scopes` is the set of
 // object-store snapshots the execution captured when its binding began (empty = none).
-sirius::exec::bound_plan lower_substrait(duckdb::Connection& conn,
-                                         const std::string& substrait_plan,
-                                         const sirius::object_store_scope::scope_set& scopes,
-                                         duckdb::shared_ptr<duckdb::SubstraitExtensionHandler> extensions = {})
+sirius::exec::bound_plan lower_substrait(
+  duckdb::Connection& conn,
+  const std::string& substrait_plan,
+  const sirius::object_store_scope::scope_set& scopes,
+  duckdb::shared_ptr<duckdb::SubstraitExtensionHandler> extensions = {})
 {
   auto& client = *conn.context;
 
@@ -708,8 +705,10 @@ std::unique_ptr<EmbeddedPrepared> Context::prepare_embedded(const std::string& b
       views.push_back(std::move(view_name));
     }
     auto rewritten = rewrite_embedded_reads(native_bytes, generation);
-    auto lowered   = lower_substrait(
-      *impl_->conn, rewritten, *impl_->object_store.capture(), exact ? mo_decimal::make_import_handler(rewritten) : nullptr);
+    auto lowered   = lower_substrait(*impl_->conn,
+                                   rewritten,
+                                   *impl_->object_store.capture(),
+                                   exact ? mo_decimal::make_import_handler(rewritten) : nullptr);
     if (lowered.prepared->names.size() != query.contract->outputs.size() ||
         lowered.prepared->types.size() != query.contract->outputs.size())
       throw embedding::failure(SIRIUS_INVALID_ARGUMENT,
