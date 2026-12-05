@@ -179,6 +179,16 @@ the 128-slice/row limit is reached, the producer encounters input-credit pressur
 or EOS arrives. Capacity pressure is published before the producer waits and
 survives a timed-out or zero-wait acquisition. Other active waiters keep partial
 flushing enabled even when one acquisition succeeds. No batching timer is used.
+
+Pressure flushes a partial unit only while the input has no unit in flight. An
+in-flight unit retains the producer credit of its batches, so a full window
+usually means that unit holds part of it: flushing every publication then would
+turn each blocked producer's batch into its own tiny GPU unit. Instead the input
+keeps coalescing. When the in-flight unit is destroyed it returns its producer
+credit, which wakes blocked producers, and its expanded-source credit, which
+wakes the input. If a producer is still waiting when the input re-checks, the
+queued batches flush together as one unit; once every waiter has been granted,
+pressure clears and the input waits for the target, renewed pressure or EOS.
 Immutable expansion, string-byte and NULL summaries are charged with the input
 descriptors; whole-frame claims reuse them without rescanning source rows.
 
@@ -208,8 +218,17 @@ use weak query generations and close before queued/in-flight plan references
 are drained. File-backed scans retain their existing behavior.
 
 Layouts use little-endian MO scalar values, 24-byte varlena and raw 64-bit null
-words (1 means NULL; omitted trailing words mean non-NULL). Supported OIDs are
-BOOL, signed/unsigned integers through 64 bits, FLOAT32/64, DATE, DATETIME,
+words (1 means NULL; omitted trailing words mean non-NULL). When the engine
+advertises `SIRIUS_CAP_MO_STRING_OFFSETS`, a flat string column may instead use
+`SIRIUS_VECTOR_STRING_OFFSETS`: `data` holds rows + 1 little-endian `uint32`
+offsets, relative to the column's area, and row r is `area[offsets[r],
+offsets[r + 1])`. Offsets need not start at zero but never decrease and never
+exceed `area_bytes`; NULL rows are empty. Publication rejects a malformed
+descriptor with INVALID_ARGUMENT before a row's length can return
+RESOURCE_EXHAUSTED, and validation reports the first faulty row of a column.
+The layout stores 4 bytes per row plus every string's bytes, where varlena
+stores 24 bytes per row plus the bytes of strings longer than 23.
+Supported OIDs are BOOL, signed/unsigned integers through 64 bits, FLOAT32/64, DATE, DATETIME,
 DECIMAL64/128, CHAR/VARCHAR/TEXT/BLOB. Other OIDs, including Decimal256, return
 UNSUPPORTED; no decimal-to-float narrowing is introduced. Flat, constant and
 constant-NULL vectors are supported. NULL varlena garbage is never dereferenced.

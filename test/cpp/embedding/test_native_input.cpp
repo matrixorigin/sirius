@@ -855,14 +855,28 @@ TEST_CASE("native string offsets validate ranges and summarize without per-row r
                     std::string_view area,
                     uint64_t nulls,
                     uint32_t rows,
+                    std::string_view message,
                     uint32_t nullable = 1) {
     input_fixture f({61, 0, 0, nullable}, 256);
-    REQUIRE_THROWS_AS(publish_offsets(f, std::move(offsets), area, nulls, rows), failure);
+    try {
+      publish_offsets(f, std::move(offsets), area, nulls, rows);
+      FAIL("malformed string offsets must be rejected");
+    } catch (failure const& e) {
+      CHECK(e.error.code == SIRIUS_INVALID_ARGUMENT);
+      CHECK(std::string_view(e.error.message) == message);
+    }
   };
-  rejects({0, 3, 2}, "abc", 0, 2);      // not monotonic
-  rejects({0, 2, 4}, "abc", 0, 2);      // past the area
-  rejects({0, 1, 3}, "abc", 0b10, 2);   // NULL row with bytes
-  rejects({0, 1, 1}, "a", 0b10, 2, 0);  // NULL in a nonnullable column
+  rejects({0, 3, 2}, "abc", 0, 2, "native string offsets are not monotonic");
+  rejects({0, 2, 4}, "abc", 0, 2, "native string offset outside area");
+  rejects({4, 4}, "abc", 0, 1, "native string offset outside area");
+  // A row longer than the expanded limit cannot fit in a one-byte area: the
+  // descriptor is malformed whatever memory is available.
+  rejects({0, 64u << 20}, "a", 0, 1, "native string offset outside area");
+  rejects({0, 1, 3}, "abc", 0b10, 2, "NULL native string row is not empty");
+  rejects({0, 1, 1}, "a", 0b10, 2, "NULL in nonnullable native column", 0);
+  // Faults are reported in row order: row 0's before row 1's.
+  rejects({0, 0, 2}, "ab", 0b01, 2, "NULL in nonnullable native column", 0);
+  rejects({0, 3, 3}, "ab", 0b10, 2, "native string offset outside area", 0);
   {
     input_fixture f({61, 0, 0, 1}, 256);
     auto batch = f.input->acquire(8, clock::now());
@@ -905,6 +919,35 @@ TEST_CASE("native varlena validation assembles descriptors across storage spans"
   CHECK(batch->summaries[0].nulls == 1);
 }
 
+TEST_CASE("native varlena validation reports the first faulty row", "[native_input]")
+{
+  // Two rows of a nonnullable column: one has an invalid varlena tag, the
+  // other is NULL. Whichever comes first is the reported fault.
+  for (bool null_first : {false, true}) {
+    INFO("null_first=" << null_first);
+    input_fixture f({61, 0, 0, 0}, 256);
+    auto batch = f.input->acquire(56, clock::now());
+    std::array<std::byte, 56> bytes{};
+    uint32_t bad[3]{0x12345678, 0, 1};  // length byte > 23 without the external tag
+    std::memcpy(bytes.data() + (null_first ? 24 : 0), bad, sizeof(bad));
+    bytes[48] = std::byte{null_first ? uint8_t{0b01} : uint8_t{0b10}};
+    batch->write(0, bytes);
+    sirius_input_vector c{};
+    c.data_bytes  = 48;
+    c.area_offset = 48;
+    c.null_offset = 48;
+    c.null_bytes  = 8;
+    try {
+      f.input->publish(batch, 2, {&c, 1});
+      FAIL("a malformed batch must be rejected");
+    } catch (failure const& e) {
+      CHECK(e.error.code == SIRIUS_INVALID_ARGUMENT);
+      CHECK(std::string_view(e.error.message) ==
+            (null_first ? "NULL in nonnullable native column" : "invalid native varlena tag"));
+    }
+  }
+}
+
 TEST_CASE("native pressure keeps coalescing while a unit is in flight",
           "[native_input][input_coalescing]")
 {
@@ -941,4 +984,57 @@ TEST_CASE("native pressure keeps coalescing while a unit is in flight",
   unit = f.input->claim();
   REQUIRE(unit);
   CHECK(unit->rows == 2);  // one coalesced unit, not one per publication
+}
+
+TEST_CASE("native in-flight completion wakes a blocked producer and flushes",
+          "[native_input][input_coalescing]")
+{
+  // Three rounded leases fill the window, as above, but the third producer
+  // blocks with a deadline instead of giving up at once.
+  std::promise<std::shared_ptr<input_batch>> result;
+  auto granted = result.get_future();
+  auto wake    = std::make_shared<event_waker>();
+  input_fixture f({23, 0, 0, 1}, 600, 512, 128, std::make_shared<rounded_pool>());
+  publish_ints(f, 1);
+  auto first = f.input->acquire(8, clock::now());
+  f.input->subscribe(wake);
+  REQUIRE(wake->next());
+  auto unit = f.input->claim();  // nothing in flight yet, but no pressure either
+  CHECK_FALSE(unit);
+  auto second = f.input->acquire(8, clock::now());
+  f.producers.emplace_back([&] {
+    try {
+      result.set_value(f.input->acquire(8, clock::now() + 5s));
+    } catch (...) {
+      result.set_exception(std::current_exception());
+    }
+  });
+  REQUIRE(wake->next());  // the blocked producer is a capacity waiter
+  REQUIRE(f.input->ready());
+  unit = f.input->claim();
+  REQUIRE(unit);
+  CHECK(unit->rows == 1);
+  sirius_input_vector column{};
+  column.data_bytes = 8;
+  f.input->publish(first, 1, {&column, 1});
+  first.reset();
+  CHECK_FALSE(f.input->ready());  // the waiter stays blocked while the unit is in flight
+  CHECK(granted.wait_for(50ms) == std::future_status::timeout);
+  unit.reset();  // completion returns the window credit the producer waits for
+  REQUIRE(granted.wait_for(2s) == std::future_status::ready);
+  auto third = granted.get();
+  REQUIRE(third);
+  CHECK_FALSE(f.input->ready());  // the grant ends the pressure: keep coalescing
+  f.input->publish(second, 1, {&column, 1});
+  f.input->publish(third, 1, {&column, 1});
+  second.reset();
+  third.reset();
+  f.input->finish();
+  REQUIRE(f.input->ready());
+  unit = f.input->claim();
+  REQUIRE(unit);
+  CHECK(unit->rows == 3);
+  unit.reset();
+  f.producers.back().join();
+  CHECK(f.input->inspect().retained_bytes == 0);
 }
