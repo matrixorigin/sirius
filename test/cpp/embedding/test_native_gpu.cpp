@@ -26,6 +26,8 @@
 #include <duckdb/planner/expression/bound_reference_expression.hpp>
 #include <duckdb/planner/operator/logical_comparison_join.hpp>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstring>
 #include <future>
@@ -704,6 +706,137 @@ TEST_CASE("native GPU string-offsets decoding preserves rows across slices and N
   CHECK(sliced);
   CHECK(spanned);
   CHECK(decoded == expected);
+  input->stop();
+  input->discard();
+  CHECK(input->inspect().retained_bytes == 0);
+}
+
+TEST_CASE("native GPU dictionary decoding uses each slice's own dictionary", "[native_gpu]")
+{
+  auto config  = sirius::parsed_sirius_config::from_file(std::string(SIRIUS_PROJECT_ROOT) +
+                                                         "/test/cpp/scan/memory.yaml");
+  auto context = duckdb::make_shared_ptr<duckdb::SiriusContext>();
+  context->initialize(config);
+  auto& manager = context->get_memory_manager();
+  auto* host    = const_cast<cucascade::memory::memory_space*>(
+    manager.get_memory_spaces_for_tier(cucascade::memory::Tier::HOST).front());
+  auto* gpu = manager.get_memory_spaces_for_tier(cucascade::memory::Tier::GPU).front();
+  rmm::cuda_stream stream;
+  // A small target makes units that span batches with different dictionaries
+  // and start partway into a batch, which plans rows from dictionary entries.
+  auto input =
+    std::make_shared<native_input>(4,
+                                   std::vector<sirius_input_column>{{61, 0, 0, 1}, {23, 0, 0, 1}},
+                                   std::stop_token{},
+                                   clock::now() + 30s,
+                                   input_window,
+                                   128,
+                                   nullptr,
+                                   216);  // 80 bytes past the 68 per column the planner reserves:
+                                          // about one 3-row batch (~52 bytes) and a row of the next
+  input->activate(make_native_input_pool(*host));
+  std::vector<std::optional<std::string>> expected_text;
+  std::vector<std::optional<int64_t>> expected_number;
+  // Each row is (text code, number code); a negative code is NULL. NULL rows
+  // carry code 255, which names no entry.
+  auto publish = [&](std::vector<std::string_view> words,
+                     std::vector<int64_t> numbers,
+                     std::vector<std::pair<int, int>> rows) {
+    std::vector<uint32_t> offsets{static_cast<uint32_t>((words.size() + 1) * 4)};
+    std::string bytes;
+    for (auto w : words) {
+      bytes += w;
+      offsets.push_back(offsets.front() + static_cast<uint32_t>(bytes.size()));
+    }
+    std::vector<uint8_t> text_codes, number_codes;
+    uint64_t text_nulls = 0, number_nulls = 0;
+    for (std::size_t r = 0; r < rows.size(); ++r) {
+      auto [t, n] = rows[r];
+      text_codes.push_back(t < 0 ? 255 : static_cast<uint8_t>(t));
+      number_codes.push_back(n < 0 ? 255 : static_cast<uint8_t>(n));
+      if (t < 0) text_nulls |= uint64_t{1} << r;
+      if (n < 0) number_nulls |= uint64_t{1} << r;
+      expected_text.push_back(t < 0 ? std::nullopt
+                                    : std::optional<std::string>(std::string(words[t])));
+      expected_number.push_back(n < 0 ? std::nullopt : std::optional<int64_t>(numbers[n]));
+    }
+    std::vector<std::byte> raw;
+    auto append = [&](void const* p, std::size_t n) {
+      auto at = raw.size();
+      raw.resize(at + n);
+      if (n) std::memcpy(raw.data() + at, p, n);
+      return at;
+    };
+    std::array<sirius_input_vector, 2> v{};
+    v[0].vector_class = v[1].vector_class = SIRIUS_VECTOR_DICT;
+    v[0].data_offset                      = append(text_codes.data(), text_codes.size());
+    v[0].data_bytes                       = text_codes.size();
+    v[0].area_offset                      = append(offsets.data(), offsets.size() * 4);
+    append(bytes.data(), bytes.size());
+    v[0].area_bytes  = offsets.size() * 4 + bytes.size();
+    v[0].null_offset = append(&text_nulls, 8);
+    v[0].null_bytes  = 8;
+    v[1].data_offset = append(number_codes.data(), number_codes.size());
+    v[1].data_bytes  = number_codes.size();
+    v[1].area_offset = append(numbers.data(), numbers.size() * 8);
+    v[1].area_bytes  = numbers.size() * 8;
+    v[1].null_offset = append(&number_nulls, 8);
+    v[1].null_bytes  = 8;
+    auto batch       = input->acquire(raw.size(), clock::now());
+    batch->write(0, raw);
+    input->publish(batch, static_cast<uint32_t>(rows.size()), v);
+  };
+  publish({"AIR", "REG AIR", "", "TRUCK"}, {7, -1, 1LL << 40}, {{1, 0}, {0, 2}, {-1, 1}});
+  publish({"TRUCK", "", "REG AIR"}, {1LL << 40, 7}, {{0, -1}, {1, 1}, {2, 0}});
+  publish({"MAIL", "SHIP"}, {42}, {{1, 0}, {-1, -1}, {0, 0}});
+  publish({"FOB"}, {-3}, {{0, 0}, {0, -1}});
+  input->finish();
+  std::vector<std::optional<std::string>> text;
+  std::vector<std::optional<int64_t>> number;
+  bool sliced = false, spanned = false;
+  while (auto unit = input->claim()) {
+    if (unit->rows == 0) break;
+    spanned = spanned || unit->slices.size() > 1;
+    for (auto const& slice : unit->slices)
+      sliced = sliced || slice.begin > 0;
+    auto table   = convert_native_input(*unit, input->schema, *gpu, stream.view());
+    auto rows    = static_cast<std::size_t>(table->num_rows());
+    auto strings = cudf::strings_column_view(table->view().column(0));
+    auto numbers = table->view().column(1);
+    REQUIRE(rows == unit->rows);
+    std::vector<char> chars(strings.chars_size(stream.view()));
+    std::vector<int32_t> offsets(rows + 1);
+    std::vector<int64_t> values(rows);
+    std::vector<uint32_t> text_mask((rows + 31) / 32, UINT32_MAX);
+    std::vector<uint32_t> number_mask((rows + 31) / 32, UINT32_MAX);
+    auto copy = [&](void* dst, void const* src, std::size_t n) {
+      if (src && n) cudaMemcpyAsync(dst, src, n, cudaMemcpyDeviceToHost, stream.value());
+    };
+    copy(offsets.data(), strings.offsets().data<int32_t>(), offsets.size() * 4);
+    copy(text_mask.data(), strings.null_mask(), text_mask.size() * 4);
+    copy(chars.data(), strings.chars_begin(stream.view()), chars.size());
+    copy(values.data(), numbers.data<int64_t>(), rows * 8);
+    copy(number_mask.data(), numbers.null_mask(), number_mask.size() * 4);
+    stream.synchronize();
+    CHECK(strings.null_count() == std::count(expected_text.begin() + text.size(),
+                                             expected_text.begin() + text.size() + rows,
+                                             std::nullopt));
+    for (std::size_t r = 0; r < rows; ++r) {
+      if (!((text_mask[r / 32] >> (r % 32)) & 1u)) {
+        CHECK(offsets[r + 1] == offsets[r]);
+        text.emplace_back(std::nullopt);
+      } else
+        text.emplace_back(std::string(chars.data() + offsets[r], offsets[r + 1] - offsets[r]));
+      if (!((number_mask[r / 32] >> (r % 32)) & 1u))
+        number.emplace_back(std::nullopt);
+      else
+        number.emplace_back(values[r]);
+    }
+  }
+  CHECK(sliced);
+  CHECK(spanned);
+  CHECK(text == expected_text);
+  CHECK(number == expected_number);
   input->stop();
   input->discard();
   CHECK(input->inspect().retained_bytes == 0);

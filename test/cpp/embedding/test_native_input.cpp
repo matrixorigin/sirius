@@ -832,6 +832,40 @@ std::shared_ptr<input_batch> publish_offsets(input_fixture& f,
   f.input->publish(batch, rows, {&c, 1});
   return batch;
 }
+// A string dictionary: entry offsets relative to the area, then the bytes.
+std::string dict_area(std::vector<std::string_view> entries)
+{
+  std::vector<uint32_t> offsets{static_cast<uint32_t>((entries.size() + 1) * 4)};
+  std::string bytes;
+  for (auto e : entries) {
+    bytes += e;
+    offsets.push_back(offsets.front() + static_cast<uint32_t>(bytes.size()));
+  }
+  std::string area(offsets.size() * 4, '\0');
+  std::memcpy(area.data(), offsets.data(), area.size());
+  return area + bytes;
+}
+std::shared_ptr<input_batch> publish_dict(input_fixture& f,
+                                          std::vector<uint8_t> codes,
+                                          std::string_view area,
+                                          uint64_t nulls,
+                                          uint32_t rows)
+{
+  auto data  = codes.size();
+  auto batch = f.input->acquire(data + area.size() + 8, clock::now());
+  batch->write(0, std::as_bytes(std::span{codes}));
+  batch->write(data, std::as_bytes(std::span{area.data(), area.size()}));
+  batch->write(data + area.size(), std::as_bytes(std::span{&nulls, 1}));
+  sirius_input_vector c{};
+  c.vector_class = SIRIUS_VECTOR_DICT;
+  c.data_bytes   = data;
+  c.area_offset  = data;
+  c.area_bytes   = area.size();
+  c.null_offset  = data + area.size();
+  c.null_bytes   = 8;
+  f.input->publish(batch, rows, {&c, 1});
+  return batch;
+}
 }  // namespace
 
 TEST_CASE("native string offsets validate ranges and summarize without per-row reads",
@@ -892,6 +926,71 @@ TEST_CASE("native string offsets validate ranges and summarize without per-row r
     c.vector_class = SIRIUS_VECTOR_STRING_OFFSETS;
     c.data_bytes   = 16;
     REQUIRE_THROWS_AS(f.input->publish(batch, 1, {&c, 1}), failure);
+  }
+}
+
+TEST_CASE("native dictionaries validate codes and entries and summarize referenced entries",
+          "[native_input]")
+{
+  {
+    input_fixture f({61, 0, 0, 1}, 256, input_target, 4, std::make_shared<fragmented_pool>());
+    // Row 2 is NULL and its code is garbage; entry 1 is the empty string.
+    auto area  = dict_area({"AIR", "", "REG AIR"});
+    auto batch = publish_dict(f, {2, 0, 7, 1, 0}, area, 0b100, 5);
+    CHECK(batch->summaries[0].chars == 7 + 3 + 0 + 3);
+    CHECK(batch->summaries[0].nulls == 1);
+    CHECK(batch->expanded_bytes == 5 * 5 + 13);
+    CHECK(batch->string_range(0, 0) == std::pair<std::size_t, std::size_t>{5 + 16 + 3, 7});
+    CHECK(batch->string_range(0, 3) == std::pair<std::size_t, std::size_t>{5 + 16 + 3, 0});
+    CHECK(batch->string_range(0, 2) == std::pair<std::size_t, std::size_t>{0, 0});
+  }
+  {
+    input_fixture f;  // int64: the dictionary is its entries' values
+    std::array<int64_t, 2> entries{10, -5};
+    std::string area(16, '\0');
+    std::memcpy(area.data(), entries.data(), 16);
+    auto batch = publish_dict(f, {1, 0, 1}, area, 0, 3);
+    CHECK(batch->summaries[0].nulls == 0);
+    CHECK(batch->expanded_bytes == 3 * (1 + 8));
+  }
+  auto rejects = [](sirius_input_column column,
+                    std::vector<uint8_t> codes,
+                    std::string_view area,
+                    uint64_t nulls,
+                    std::string_view message) {
+    input_fixture f(column, 256);
+    auto rows = static_cast<uint32_t>(codes.size());
+    try {
+      publish_dict(f, std::move(codes), area, nulls, rows);
+      FAIL("malformed dictionary must be rejected");
+    } catch (failure const& e) {
+      CHECK(e.error.code == SIRIUS_INVALID_ARGUMENT);
+      CHECK(std::string_view(e.error.message) == message);
+    }
+  };
+  auto const text = sirius_input_column{61, 0, 0, 1};
+  auto offsets    = [](std::vector<uint32_t> o, std::string_view bytes) {
+    std::string area(o.size() * 4, '\0');
+    std::memcpy(area.data(), o.data(), area.size());
+    return area + std::string(bytes);
+  };
+  rejects(text, {0, 2}, dict_area({"a", "b"}), 0, "native dictionary code out of range");
+  rejects(text, {0}, "abc", 0, "invalid native dictionary");
+  rejects(text, {0}, offsets({6, 7}, "ab"), 0, "invalid native dictionary");
+  rejects(text, {0}, offsets({12, 13}, "a"), 0, "invalid native dictionary");
+  rejects(text, {0}, offsets({12, 14, 13}, "ab"), 0, "native dictionary offsets are not monotonic");
+  rejects(text, {0}, offsets({8, 10}, "a"), 0, "native dictionary offset outside area");
+  rejects({61, 0, 0, 0}, {0, 0}, dict_area({"a"}), 0b10, "NULL in nonnullable native column");
+  // The dictionary is checked before any row.
+  rejects({61, 0, 0, 0}, {9}, offsets({8, 10}, "a"), 0b1, "native dictionary offset outside area");
+  rejects({23, 0, 0, 1}, {0}, std::string(12, '\0'), 0, "invalid native dictionary");
+  {
+    input_fixture f({61, 0, 0, 1}, 256);
+    auto batch = f.input->acquire(8, clock::now());
+    sirius_input_vector c{};
+    c.vector_class = SIRIUS_VECTOR_DICT;
+    c.data_bytes   = 1;  // two rows need two codes
+    REQUIRE_THROWS_AS(f.input->publish(batch, 2, {&c, 1}), failure);
   }
 }
 

@@ -228,6 +228,17 @@ descriptor with INVALID_ARGUMENT before a row's length can return
 RESOURCE_EXHAUSTED, and validation reports the first faulty row of a column.
 The layout stores 4 bytes per row plus every string's bytes, where varlena
 stores 24 bytes per row plus the bytes of strings longer than 23.
+When the engine advertises `SIRIUS_CAP_MO_DICT`, any supported column may use
+`SIRIUS_VECTOR_DICT`, MO's dictionary encoding: `data` holds one `uint8` code
+per row and the area holds a dictionary of at most 256 entries. A fixed-width
+dictionary is the entries' values; a string dictionary is n + 1 `uint32`
+offsets relative to the area, the first equal to `4 * (n + 1)`, followed by
+the entries' bytes. A non-NULL row's code must name an entry; a NULL row's code
+is ignored. Publication checks the dictionary before the rows, and the
+expanded size counts the entries rows reference, as if the column were flat.
+Each batch carries its own dictionary; decoding expands the codes into a flat
+column on the GPU, so the codes and the dictionary are all that cross the host
+and the host-to-device copy.
 Supported OIDs are BOOL, signed/unsigned integers through 64 bits, FLOAT32/64, DATE, DATETIME,
 DECIMAL64/128, CHAR/VARCHAR/TEXT/BLOB. Other OIDs, including Decimal256, return
 UNSUPPORTED; no decimal-to-float narrowing is introduced. Flat, constant and
