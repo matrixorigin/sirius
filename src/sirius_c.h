@@ -80,12 +80,21 @@ typedef struct sirius_input_column {
 
 /* SIRIUS_VECTOR_STRING_OFFSETS is a flat string column: data holds rows + 1
  * little-endian uint32 offsets into area, and row r is area[offsets[r],
- * offsets[r + 1]). NULL rows are empty. Requires SIRIUS_CAP_MO_STRING_OFFSETS. */
+ * offsets[r + 1]). NULL rows are empty. Requires SIRIUS_CAP_MO_STRING_OFFSETS.
+ *
+ * SIRIUS_VECTOR_DICT is a dictionary-coded column: data holds one uint8 code
+ * per row and area holds the dictionary of at most 256 entries. A fixed-width
+ * dictionary is its entries' values; a string dictionary is n + 1 uint32
+ * offsets relative to area, the first equal to 4 * (n + 1), followed by the
+ * entries' bytes, entry i being area[offsets[i], offsets[i + 1]). A non-NULL
+ * row's code is less than n; a NULL row's code is ignored. Requires
+ * SIRIUS_CAP_MO_DICT. */
 enum {
   SIRIUS_VECTOR_FLAT           = 0,
   SIRIUS_VECTOR_CONSTANT       = 1,
   SIRIUS_VECTOR_NULL           = 2,
-  SIRIUS_VECTOR_STRING_OFFSETS = 3
+  SIRIUS_VECTOR_STRING_OFFSETS = 3,
+  SIRIUS_VECTOR_DICT           = 4
 };
 typedef struct sirius_input_vector {
   uint32_t vector_class;
@@ -173,7 +182,8 @@ enum {
   SIRIUS_CAP_TAE_INPUT           = 4u,
   SIRIUS_CAP_NATIVE_RESULTS      = 8u,
   SIRIUS_CAP_MO_EXACT_DECIMAL_V1 = 16u,
-  SIRIUS_CAP_MO_STRING_OFFSETS   = 32u
+  SIRIUS_CAP_MO_STRING_OFFSETS   = 32u,
+  SIRIUS_CAP_MO_DICT             = 64u
 };
 
 typedef struct sirius_error {

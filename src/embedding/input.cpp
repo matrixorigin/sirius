@@ -177,6 +177,13 @@ std::pair<std::size_t, std::size_t> input_batch::string_range(std::size_t column
     auto first = load<uint32_t>(*storage, at);
     return {c.area_offset + first, load<uint32_t>(*storage, at + 4) - first};
   }
+  if (c.vector_class == SIRIUS_VECTOR_DICT) {
+    // Publication proved every non-NULL code names a bounded entry.
+    auto code  = load<uint8_t>(*storage, c.data_offset + row);
+    auto at    = c.area_offset + static_cast<std::size_t>(code) * 4;
+    auto first = load<uint32_t>(*storage, at);
+    return {c.area_offset + first, load<uint32_t>(*storage, at + 4) - first};
+  }
   if (c.vector_class == SIRIUS_VECTOR_CONSTANT) row = 0;
   auto start  = c.data_offset + static_cast<std::size_t>(row) * 24;
   auto length = load<uint8_t>(*storage, start);
@@ -320,10 +327,10 @@ void native_input::publish(std::shared_ptr<input_batch> const& batch,
   for (std::size_t k = 0; k < columns.size(); ++k) {
     auto const& c     = columns[k];
     auto const string = input_string_type(schema[k].oid);
-    auto const flat =
-      c.vector_class == SIRIUS_VECTOR_FLAT || c.vector_class == SIRIUS_VECTOR_STRING_OFFSETS;
-    require(c.reserved == 0 && c.vector_class <= SIRIUS_VECTOR_STRING_OFFSETS,
-            "invalid native vector class");
+    auto const dict   = c.vector_class == SIRIUS_VECTOR_DICT;
+    auto const flat   = c.vector_class == SIRIUS_VECTOR_FLAT ||
+                      c.vector_class == SIRIUS_VECTOR_STRING_OFFSETS || dict;
+    require(c.reserved == 0 && c.vector_class <= SIRIUS_VECTOR_DICT, "invalid native vector class");
     require(c.vector_class != SIRIUS_VECTOR_STRING_OFFSETS || string,
             "string offsets require a string column");
     range(c.data_offset, c.data_bytes, batch->payload_bytes);
@@ -333,7 +340,8 @@ void native_input::publish(std::shared_ptr<input_batch> const& batch,
     auto const values =
       c.vector_class == SIRIUS_VECTOR_STRING_OFFSETS
         ? (static_cast<std::size_t>(physical_rows) + 1) * 4
-        : static_cast<std::size_t>(physical_rows) * input_element_size(schema[k].oid);
+      : dict ? static_cast<std::size_t>(physical_rows)
+             : static_cast<std::size_t>(physical_rows) * input_element_size(schema[k].oid);
     require(c.vector_class == SIRIUS_VECTOR_NULL || c.data_bytes >= values,
             "truncated native column values");
     require(c.null_bytes % 8 == 0 &&
@@ -364,9 +372,66 @@ void native_input::publish(std::shared_ptr<input_batch> const& batch,
       auto nonnull = [&](std::size_t r) {
         require(schema[k].nullable || !null(r), "NULL in nonnullable native column");
       };
-      if (!string)
+      if (!string && !dict)
         require(schema[k].nullable || summary.nulls == 0, "NULL in nonnullable native column");
-      if (string && c.vector_class == SIRIUS_VECTOR_STRING_OFFSETS) {
+      if (dict) {
+        // The dictionary is checked before any row, then the rows in order.
+        // Every malformed descriptor is INVALID_ARGUMENT before an entry's
+        // size can exhaust resources, and only referenced entries count.
+        std::vector<uint32_t> lengths;
+        std::size_t entries;
+        if (string) {
+          require(c.area_bytes >= 4, "invalid native dictionary");
+          auto first = load<uint32_t>(*batch->storage, c.area_offset);
+          require(first % 4 == 0 && first >= 4 && first <= 257 * 4 && first <= c.area_bytes,
+                  "invalid native dictionary");
+          entries           = first / 4 - 1;
+          uint32_t previous = first;
+          for_each_record<4>(
+            *batch->storage, c.area_offset + 4, entries, [&](const std::byte* p, std::size_t) {
+              auto offset = load<uint32_t>(p);
+              require(offset >= previous, "native dictionary offsets are not monotonic");
+              require(offset <= c.area_bytes, "native dictionary offset outside area");
+              lengths.push_back(offset - previous);
+              previous = offset;
+            });
+        } else {
+          auto size = input_element_size(schema[k].oid);
+          require(c.area_bytes % size == 0 && c.area_bytes / size <= 256,
+                  "invalid native dictionary");
+          entries = c.area_bytes / size;
+        }
+        uint32_t longest = 0;
+        if (summary.nulls == 0) {
+          // Every row is non-NULL: count each code, then check the codes
+          // used and sum their entries, without a per-row callback.
+          std::array<uint64_t, 256> counts{};
+          batch->storage->scan(c.data_offset, physical_rows, [&](std::span<const std::byte> chunk) {
+            for (auto b : chunk)
+              ++counts[std::to_integer<uint8_t>(b)];
+          });
+          for (std::size_t code = 0; code < counts.size(); ++code) {
+            if (!counts[code]) continue;
+            require(code < entries, "native dictionary code out of range");
+            if (!string) continue;
+            summary.chars += counts[code] * lengths[code];
+            longest = std::max(longest, lengths[code]);
+          }
+        } else {
+          for_each_record<1>(
+            *batch->storage, c.data_offset, physical_rows, [&](const std::byte* p, std::size_t r) {
+              nonnull(r);
+              if (null(r)) return;
+              auto code = load<uint8_t>(p);
+              require(code < entries, "native dictionary code out of range");
+              if (!string) return;
+              summary.chars += lengths[code];
+              longest = std::max(longest, lengths[code]);
+            });
+        }
+        if (longest > input_window - 8)
+          throw failure(SIRIUS_RESOURCE_EXHAUSTED, "native row exceeds expanded limit");
+      } else if (string && c.vector_class == SIRIUS_VECTOR_STRING_OFFSETS) {
         uint32_t first = 0, previous = 0;
         for_each_record<4>(
           *batch->storage,

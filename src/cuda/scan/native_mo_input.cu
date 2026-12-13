@@ -45,6 +45,12 @@ __device__ const uint8_t* string_data(device_slice const& d, uint32_t row, uint3
     length     = u32(p + 4) - first;
     return d.base + d.column.area_offset + first;
   }
+  if (d.column.vector_class == SIRIUS_VECTOR_DICT) {
+    auto p     = d.base + d.column.area_offset + uint64_t(d.base[d.column.data_offset + row]) * 4;
+    auto first = u32(p);
+    length     = u32(p + 4) - first;
+    return d.base + d.column.area_offset + first;
+  }
   if (d.column.vector_class == SIRIUS_VECTOR_CONSTANT) row = 0;
   auto p = d.base + d.column.data_offset + uint64_t(row) * 24;
   if (p[0] <= 23) {
@@ -53,6 +59,15 @@ __device__ const uint8_t* string_data(device_slice const& d, uint32_t row, uint3
   }
   length = u32(p + 8);
   return d.base + d.column.area_offset + u32(p + 4);
+}
+// The source of a fixed-width row's value: a dictionary entry, the constant's
+// single value, or the row's own value.
+__device__ const uint8_t* fixed_data(device_slice const& d, uint32_t row, uint32_t width)
+{
+  if (d.column.vector_class == SIRIUS_VECTOR_DICT)
+    return d.base + d.column.area_offset + uint64_t(d.base[d.column.data_offset + row]) * width;
+  if (d.column.vector_class == SIRIUS_VECTOR_CONSTANT) row = 0;
+  return d.base + d.column.data_offset + uint64_t(row) * width;
 }
 __global__ void decode(device_slice const* slices,
                        uint8_t* values,
@@ -72,9 +87,8 @@ __global__ void decode(device_slice const* slices,
       string_data(d, row, length);
       lengths[out] = length;
     } else {
-      auto srcrow = d.column.vector_class == SIRIUS_VECTOR_CONSTANT ? 0 : row;
-      auto src    = d.base + d.column.data_offset + uint64_t(srcrow) * width;
-      auto dst    = values + uint64_t(out) * width;
+      auto src = null ? nullptr : fixed_data(d, row, width);
+      auto dst = values + uint64_t(out) * width;
       for (uint32_t b = 0; b < width; ++b)
         dst[b] = null ? 0 : src[b];
       if (!null && oid == 50) *reinterpret_cast<uint32_t*>(dst) -= 719162u;
@@ -107,8 +121,7 @@ __global__ void decode_wide(device_slice const* slices,
     auto row = d.begin + r, out = d.output + r;
     bool null = is_null(d, row);
     if (null) atomicAnd(validity + out / 32, ~(1u << (out % 32)));
-    auto source_row = d.column.vector_class == SIRIUS_VECTOR_CONSTANT ? 0 : row;
-    auto source     = null ? nullptr : d.base + d.column.data_offset + uint64_t(source_row) * 32;
+    auto source = null ? nullptr : fixed_data(d, row, 32);
     uint64_t* limbs[]{low, mid_low, mid_high, high};
     for (int limb = 0; limb < 4; ++limb)
       limbs[limb][out] =
