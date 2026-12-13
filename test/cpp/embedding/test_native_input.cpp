@@ -945,6 +945,13 @@ TEST_CASE("native dictionaries validate codes and entries and summarize referenc
     CHECK(batch->string_range(0, 2) == std::pair<std::size_t, std::size_t>{0, 0});
   }
   {
+    // No NULLs: the codes are counted instead of visited row by row.
+    input_fixture f({61, 0, 0, 0}, 256);
+    auto batch = publish_dict(f, {2, 2, 0, 1}, dict_area({"AIR", "", "REG AIR"}), 0, 4);
+    CHECK(batch->summaries[0].chars == 7 + 7 + 3 + 0);
+    CHECK(batch->expanded_bytes == 4 * 5 + 17);
+  }
+  {
     input_fixture f;  // int64: the dictionary is its entries' values
     std::array<int64_t, 2> entries{10, -5};
     std::string area(16, '\0');

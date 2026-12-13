@@ -402,16 +402,33 @@ void native_input::publish(std::shared_ptr<input_batch> const& batch,
           entries = c.area_bytes / size;
         }
         uint32_t longest = 0;
-        for_each_record<1>(
-          *batch->storage, c.data_offset, physical_rows, [&](const std::byte* p, std::size_t r) {
-            nonnull(r);
-            if (null(r)) return;
-            auto code = load<uint8_t>(p);
-            require(code < entries, "native dictionary code out of range");
-            if (!string) return;
-            summary.chars += lengths[code];
-            longest = std::max(longest, lengths[code]);
+        if (summary.nulls == 0) {
+          // Every row is non-NULL: count each code, then check the codes
+          // used and sum their entries, without a per-row callback.
+          std::array<uint64_t, 256> counts{};
+          batch->storage->scan(c.data_offset, physical_rows, [&](std::span<const std::byte> chunk) {
+            for (auto b : chunk)
+              ++counts[std::to_integer<uint8_t>(b)];
           });
+          for (std::size_t code = 0; code < counts.size(); ++code) {
+            if (!counts[code]) continue;
+            require(code < entries, "native dictionary code out of range");
+            if (!string) continue;
+            summary.chars += counts[code] * lengths[code];
+            longest = std::max(longest, lengths[code]);
+          }
+        } else {
+          for_each_record<1>(
+            *batch->storage, c.data_offset, physical_rows, [&](const std::byte* p, std::size_t r) {
+              nonnull(r);
+              if (null(r)) return;
+              auto code = load<uint8_t>(p);
+              require(code < entries, "native dictionary code out of range");
+              if (!string) return;
+              summary.chars += lengths[code];
+              longest = std::max(longest, lengths[code]);
+            });
+        }
         if (longest > input_window - 8)
           throw failure(SIRIUS_RESOURCE_EXHAUSTED, "native row exceeds expanded limit");
       } else if (string && c.vector_class == SIRIUS_VECTOR_STRING_OFFSETS) {
