@@ -714,7 +714,7 @@ TEST_CASE("native GPU string-offsets decoding preserves rows across slices and N
 TEST_CASE("native GPU dictionary decoding uses each slice's own dictionary", "[native_gpu]")
 {
   auto config  = sirius::parsed_sirius_config::from_file(std::string(SIRIUS_PROJECT_ROOT) +
-                                                         "/test/cpp/scan/memory.yaml");
+                                                        "/test/cpp/scan/memory.yaml");
   auto context = duckdb::make_shared_ptr<duckdb::SiriusContext>();
   context->initialize(config);
   auto& manager = context->get_memory_manager();

@@ -329,7 +329,7 @@ void native_input::publish(std::shared_ptr<input_batch> const& batch,
     auto const string = input_string_type(schema[k].oid);
     auto const dict   = c.vector_class == SIRIUS_VECTOR_DICT;
     auto const flat   = c.vector_class == SIRIUS_VECTOR_FLAT ||
-                        c.vector_class == SIRIUS_VECTOR_STRING_OFFSETS || dict;
+                      c.vector_class == SIRIUS_VECTOR_STRING_OFFSETS || dict;
     require(c.reserved == 0 && c.vector_class <= SIRIUS_VECTOR_DICT, "invalid native vector class");
     require(c.vector_class != SIRIUS_VECTOR_STRING_OFFSETS || string,
             "string offsets require a string column");
