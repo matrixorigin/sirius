@@ -1,0 +1,104 @@
+/*
+ * Copyright 2025, Sirius Contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#include "op/sirius_physical_column_data_scan.hpp"
+
+#include "pipeline/sirius_meta_pipeline.hpp"
+#include "pipeline/sirius_pipeline.hpp"
+#include "sirius/exception.hpp"
+#include "telemetry/nvtx.hpp"
+
+namespace sirius {
+namespace op {
+
+sirius_physical_column_data_scan::sirius_physical_column_data_scan(
+  duckdb::vector<sirius::logical_type> types,
+  SiriusPhysicalOperatorType op_type,
+  std::size_t estimated_cardinality,
+  duckdb::optionally_owned_ptr<duckdb::ColumnDataCollection> collection_p)
+  : sirius_physical_operator(op_type, std::move(types), estimated_cardinality),
+    collection(std::move(collection_p)),
+    cte_index(duckdb::DConstants::INVALID_INDEX)
+{
+}
+
+sirius_physical_column_data_scan::sirius_physical_column_data_scan(
+  duckdb::vector<sirius::logical_type> types,
+  SiriusPhysicalOperatorType op_type,
+  std::size_t estimated_cardinality,
+  std::size_t cte_index)
+  : sirius_physical_operator(op_type, std::move(types), estimated_cardinality),
+    collection(nullptr),
+    cte_index(cte_index)
+{
+}
+
+//===--------------------------------------------------------------------===//
+// Pipeline Construction
+//===--------------------------------------------------------------------===//
+void sirius_physical_column_data_scan::build_pipelines(
+  pipeline::sirius_pipeline& current, pipeline::sirius_meta_pipeline& meta_pipeline)
+{
+  // check if there is any additional action we need to do depending on the type
+  auto& state = meta_pipeline.get_state();
+  switch (type) {
+    case SiriusPhysicalOperatorType::CTE_SCAN: {
+      auto entry = state.cte_dependencies.find(*this);
+      D_ASSERT(entry != state.cte_dependencies.end());
+      // this chunk scan introduces a dependency to the current pipeline
+      // namely a dependency on the CTE pipeline to finish
+      auto cte_dependency = entry->second.get().shared_from_this();
+      auto cte_sink       = state.get_pipeline_sink(*cte_dependency);
+      (void)cte_sink;
+      D_ASSERT(cte_sink);
+      D_ASSERT(cte_sink->type == SiriusPhysicalOperatorType::CTE);
+      current.add_dependency(cte_dependency);
+      // CTE_SCAN is routing-only — never materialized into operators[]; the runtime
+      // executor assumes `pipeline->source` is a real producer, and the tree-based
+      // wiring resolves consumers via `state.cte_scan_consumers`, populated below.
+      state.set_pipeline_source(current, *this);
+      state.cte_scan_consumers.insert(
+        duckdb::make_pair(duckdb::reference<const sirius_physical_operator>(*this),
+                          duckdb::reference<pipeline::sirius_pipeline>(current)));
+      return;
+    }
+    case SiriusPhysicalOperatorType::RECURSIVE_RECURRING_CTE_SCAN:
+    case SiriusPhysicalOperatorType::RECURSIVE_CTE_SCAN:
+      throw not_implemented_exception("Recursive CTE scan not implemented for GPU");
+    default: break;
+  }
+  D_ASSERT(children.empty());
+  // A leaf sink (its parent is a sink parent) gets its own single-op pipeline,
+  // mirroring the base leaf-sink branch — replicated here because this override would
+  // otherwise unconditionally append to `current`.
+  if (is_sink()) {
+    meta_pipeline.create_child_meta_pipeline(current, *this);
+  } else {
+    state.add_pipeline_operator(current, *this);
+  }
+}
+
+std::unique_ptr<operator_data> sirius_physical_column_data_scan::execute(
+  const operator_data& input_data, ::cuda::stream_ref stream)
+{
+  nvtx_scoped_range nvtx_range{"sirius_physical_column_data_scan::execute"};
+  return std::make_unique<pipelineable_operator_data>(
+    dynamic_cast<const pipelineable_operator_data&>(input_data).get_data_batches(),
+    dynamic_cast<const pipelineable_operator_data&>(input_data).get_position());
+}
+
+}  // namespace op
+}  // namespace sirius

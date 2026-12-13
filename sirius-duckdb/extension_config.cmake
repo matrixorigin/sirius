@@ -1,0 +1,11 @@
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/sirius-tae-extension.cmake)
+
+duckdb_extension_load(
+  sirius
+  SOURCE_DIR
+  ${CMAKE_CURRENT_LIST_DIR}
+  INCLUDE_DIR
+  ${CMAKE_CURRENT_LIST_DIR}/src/include
+  TEST_DIR
+  ${CMAKE_CURRENT_LIST_DIR}/test/sql
+  LOAD_TESTS)

@@ -1,0 +1,20 @@
+{
+  "12": {
+    "linux-sbsa": {
+      "sha512": "da1f4c42140ccd9b82ea228d436f0e938f66ec1999f0682b94c8a39cc1001ecb22ded5f7fb92e13b4ae1b70e75e3daaf929c566db82a92ec32e0765462f57fbd"
+    },
+    "linux-x86_64": {
+      "sha512": "6dd2fdb39ff498f988b7bd5dbebdbb1d9510dbbf2a3e6255e602f92527e86a4cd0b0e199d2a31d9723e03dcb0337a24e67035608b148e0e5b4c760c4f2268a99"
+    },
+    "version": "11.7.5.82"
+  },
+  "13": {
+    "linux-sbsa": {
+      "sha512": "978d755afb0568bc628349dbc5e6aed11584c07c025696821ba90b0dc1c4cae5109fafbaba7d5401dce1cf7283b3961da0f8d32811a178f3b5e7d79156f868fc"
+    },
+    "linux-x86_64": {
+      "sha512": "28f064e1ddd32424190681c865c1f167724332ec2031ef92c964d916ac49582fd1bbe955ef0173557f1ab633ff1a490544e7b4e8fbb53d8c38bde033b59f1943"
+    },
+    "version": "12.4.1.2"
+  }
+}

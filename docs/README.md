@@ -1,342 +1,385 @@
-<!-- ![Sirius](sirius-full.png) -->
 <p align="center">
-  <img src="sirius-full.png" alt="Diagram" width="500"/>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="logo/sirius_dark_full.svg">
+    <source media="(prefers-color-scheme: light)" srcset="logo/sirius_light_full.svg">
+    <img src="logo/sirius_light_full.svg" alt="Sirius" width="500"/>
+  </picture>
+  <br/>
+  <a href="https://join.slack.com/t/sirius-db/shared_invite/zt-33tuwt1sk-aa2dk0EU_dNjklSjIGW3vg">
+    <img src="https://img.shields.io/badge/Slack-Join%20Us-blue?logo=slack" alt="Slack"/>
+  </a>
 </p>
 
-Sirius is a GPU-native SQL engine. It plugs into existing databases such as DuckDB via the standard Substrait query format, requiring no query rewrites or major system changes. Sirius currently supports DuckDB and Doris (coming soon), other systems marked with * are on our roadmap.
+Sirius is a GPU-native SQL engine. It plugs into existing databases via the standard Substrait query format, requiring no query rewrites or major system changes. Sirius currently supports DuckDB and Starrocks (coming soon), other systems marked with \* are on our roadmap. Built on NVIDIA CUDA-X libraries including cuDF, cuVS, and cuCascade, Sirius delivers high-performance GPU-accelerated analytics.
 
-<!-- ![Architecture](sirius-architecture.png) -->
 <p align="center">
-  <img src="sirius-architecture.png" alt="Diagram" width="900"/>
+  <img src="super-sirius-arch.png" alt="Sirius architecture: a GPU-native SQL engine" width="700"/>
 </p>
+
+## Concurrent queries
+
+Use separate connections to one DuckDB DatabaseInstance and set startup
+`sirius.max_concurrent_queries` (default 1). See the [concurrent-query guide](super-sirius/concurrent-queries.md)
+for admission, maintenance, cancellation, memory pressure and qualification scope.
 
 ## Performance
-Running TPC-H on SF=100, Sirius achieves ~10x speedup over existing CPU query engines at the same hardware rental cost, making it well-suited for interactive analytics, financial workloads, and ETL jobs.
 
-Experiment Setup:
-- GPU instance: GH200@LambdaLabs ($3.2/hour)
-- CPU instance: m7i.16xlarge@AWS ($3.2/hour)
+TPC-H hot runs on AWS, 22 queries · best Sirius g7e size vs DuckDB on m9g.16xlarge · cost per run, log scales · lower left is better.
 
-![Performance](sirius-performance.png)
+![TPC-H hot-run query time and cost per run on AWS: Sirius versus DuckDB](super-sirius-perf.png)
 
-## Supported OS/GPU/CUDA/CMake
-- Ubuntu >= 20.04
-- NVIDIA Volta™ or higher with compute capability 7.0+
-- CUDA >= 11.2
-- CMake >= 3.30.4 (follow this [instruction](https://medium.com/@yulin_li/how-to-update-cmake-on-ubuntu-9602521deecb) to upgrade CMake)
-- We recommend building Sirius with at least **16 vCPUs** to ensure faster compilation.
+For the legacy Sirius implementation used for the ClickBench results, see the
+[`legacy-dev` archive (pinned at `f79a6f42`)](https://github.com/sirius-db/sirius/tree/f79a6f423fe69ef892ca0af03bef9c352d88cc79).
 
-## Dependencies (Option 1): Use AWS Image
-For users who have access to AWS and want to launch AWS EC2 instances to run Sirius, the following images are prepared with dependencies fully installed.
+## Requirements
+- Linux on amd64/x86_64 or arm64/aarch64 with `glibc >= 2.28`.
+- NVIDIA Turing or newer, with compute capability 7.5+.
+- CUDA 13.x (driver 580.65.06 or newer) or CUDA 12.x (driver 570.26 or newer).
+- `io_uring` enabled at runtime (`CONFIG_IO_URING`, `kernel.io_uring_disabled=0` recommended). Containers must allow `io_uring_setup`, `io_uring_enter`, and `io_uring_register`.
+- Local Parquet files should be on a filesystem/block device that supports direct I/O (`O_DIRECT`).
 
-<table border="1" cellpadding="6" cellspacing="0">
-  <tr>
-    <td><b>AMI Name</b></td>
-    <td><b>AWS Region</b></td>
-    <td><b>AMI ID</b></td>
-  </tr>
-  <tr>
-    <td rowspan="3">Sirius Dependencies AMI (Ubuntu 24.04) 20250611</td>
-    <td>us-east-1</td>
-    <td>ami-06020f2b2161f5d62</td>
-  </tr>
-  <tr>
-    <td>us-east-2</td>
-    <td>ami-016b589f441fecc5d</td>
-  </tr>
-  <tr>
-    <td>us-west-2</td>
-    <td>ami-060043bae3f9b5eb4</td>
-  </tr>
-</table>
+## Using Sirius as a DuckDB Extension
 
-Supported EC2 instances: G4dn, G5, G6, Gr6, G6e, P4, P5, P6.
+Sirius is available as a DuckDB core extension since **DuckDB v2.0.1**, on Linux (`linux_amd64` and `linux_arm64`). This is the quickest way to try Sirius: install and load it from any DuckDB client.
 
-## Dependencies (Option 2): Use Docker Image
-To use the docker image with dependencies fully installed:
-
-For x86 machine:
-```
-sudo docker run --gpus all -it siriusdb/sirius_dependencies_x86_64:stable bash
-```
-For aarch64 machine:
-```
-sudo docker run --gpus all -it siriusdb/sirius_dependencies_aarch64:stable bash
+```sql
+INSTALL sirius;
+LOAD sirius;
 ```
 
-If encounting errors like the following when running the docker image as above:
-```
-docker: Error response from daemon: could not select device driver “” with capabilities: [[gpu]].
-```
-This means `nvidia-driver` or `nvidia-container-toolkit` is not installed.
+`LOAD sirius` picks the Sirius backend that matches your NVIDIA driver (CUDA 12 or CUDA 13) and downloads it on first use. Once it's loaded, supported queries run on the GPU with no query changes. For details on backends, CPU fallback, updating and settings, see the [Sirius extension page](https://duckdb.org/docs/2.0/core_extensions/sirius) in the DuckDB documentation.
 
-To install `nvidia-driver`:
-```
-sudo apt install nvidia-driver-535
-```
+## Installing a Prebuilt Sirius Release
 
-To install `nvidia-container-toolkit`, please follow the [instructions](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+Prebuilt Sirius extensions are also published as GitHub releases, which you can use without building from source:
 
-Finally restart docker by
-```
-sudo systemctl restart docker
-```
+- [`stable`](https://github.com/sirius-db/sirius/releases/tag/stable): a maintainer-selected build, promoted manually
+- [`latest`](https://github.com/sirius-db/sirius/releases/tag/latest): tracks the newest successful build on `main` automatically, possible to encounter breaking changes
 
-## Dependencies (Option 3): Install Manually
+Both include full install instructions in the release notes: installing a matching DuckDB
+version, downloading the right binary for your platform, and a sample query to try it with.
 
-### Install duckdb dependencies
-```
-sudo apt-get update && sudo apt-get install -y git g++ cmake ninja-build libssl-dev
-```
+## Building Sirius from Source
 
-### Install CUDA
-If CUDA is not installed, download [here](https://developer.nvidia.com/cuda-downloads). Follow the instructions for the deb(local) installer and complete the [post-installation steps](https://docs.nvidia.com/cuda/cuda-installation-guide-linux/#mandatory-actions).
+Build from source to use the latest code on `main`, make changes to Sirius, or run its tests. For full build instructions, alternate build types, pre-commit setup, and testing, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
-Verify installation:
-```
-nvcc --version
-nvidia-smi
-```
+### Build Requirements
 
-### Install libcudf dependencies
+- Git (to clone the repo)
+- Pixi 0.84.2 or newer (install instructions [here](https://pixi.sh/latest/installation/))
 
-This approach requires cloning the repo following the instructions specifed in [Building Sirius](#building-sirius). 
+### Quick Start
 
-libcudf will be installed via conda/miniconda. Miniconda can be downloaded [here](https://www.anaconda.com/docs/getting-started/miniconda/install). After downloading miniconda, install libcudf by running these commands:
-```
-conda create --name libcudf-env
-conda activate libcudf-env
-conda install -c rapidsai -c conda-forge -c nvidia rapidsai::libcudf=25.04
-```
-Set the environment variables `LIBCUDF_ENV_PREFIX` to the conda environment's path. For example, if we installed miniconda in `~/miniconda3` and installed libcudf in the conda environment `libcudf-env`, then we would set the `LIBCUDF_ENV_PREFIX` to `~/miniconda3/envs/libcudf-env`.
-```
-export LIBCUDF_ENV_PREFIX={PATH to libcudf-env}
-```
-It is recommended to add the environment variables to your `bashrc` to avoid repetition. 
-
-## Building Sirius
-To clone the Sirius repository:
-```
-git clone --recurse-submodules https://github.com/sirius-db/sirius.git
+```bash
+git clone --no-recurse-submodules https://github.com/sirius-db/sirius.git
 cd sirius
-source setup_sirius.sh
-```
-The `--recurse-submodules` will ensure DuckDB is pulled which is required to build the extension.
-
-To build Sirius:
-```
-CMAKE_BUILD_PARALLEL_LEVEL={nproc} make
+git submodule update --init --depth=1 --jobs 6 duckdb substrait cucascade sirius-duckdb/duckdb sirius-duckdb/extension-ci-tools tae-scanner
+pixi run make TEST_BUILD_TARGET=
+pixi run duckdb
 ```
 
-Common issues: 
-If you encounter an error such as:
-```
-/usr/bin/ld: /home/ubuntu/miniconda3/envs/libcudf-env/lib/libcudf.so: undefined reference to `std::ios_base_library_init()@GLIBCXX_3.4.32'
-/usr/bin/ld: /home/ubuntu/miniconda3/envs/libcudf-env/lib/libcudf.so: undefined reference to `__cxa_call_terminate@CXXABI_1.3.15'
-```
-Solve this issue by running the following command, then delete the build directory and install Sirius once again:
-```
-export LDFLAGS="-Wl,-rpath,$CONDA_PREFIX/lib -L$CONDA_PREFIX/lib $LDFLAGS"
-rm -rf build
-CMAKE_BUILD_PARALLEL_LEVEL={nproc} make
+Alternatively, load the extension into an existing DuckDB shell:
+
+```sql
+LOAD 'sirius-duckdb/build/release/extension/sirius/sirius.duckdb_extension';
 ```
 
-Note that if building the extension consumes too much memory, try reducing the `CMAKE_BUILD_PARALLEL_LEVEL` value used when invoking `make`.
+Either way, all DuckDB queries are automatically intercepted by the optimizer hook and run on GPU — no query rewrites required. Queries with unsupported operators fall back silently to CPU.
 
-Optionally, to use the Python API in Sirius, we also need to build the duckdb-python package with the following commands:
-```
-cd duckdb/tools/pythonpkg/
-pip install .
-cd $SIRIUS_HOME_PATH
-```
-Common issues: If `pip install .` only works inside an environment, then do the following from the Sirius home directory before the installation:
-```
-python3 -m venv --prompt duckdb .venv
-source .venv/bin/activate
-```
+```sql
+-- Load the TPC-H extension and generate data (scale factor 10 = ~10 GB)
+INSTALL tpch;
+LOAD tpch;
+CALL dbgen(sf=10);
 
-## Generating and Loading test datasets
+-- Plain SQL runs on GPU automatically
+SELECT l_returnflag, sum(l_quantity)
+FROM lineitem
+GROUP BY l_returnflag
+ORDER BY l_returnflag;
 
-### TPC-H Dataset 
+-- TPC-H data is exported as Parquet for use in later examples
+COPY lineitem TO '/path/to/lineitem.parquet' (FORMAT PARQUET);
 
-To generate the TPC-H dataset
-```
-cd test_datasets
-unzip tpch-dbgen.zip
-cd tpch-dbgen
-./dbgen -s 1 && mkdir s1 && mv *.tbl s1  # this generates dataset of SF1
-cd ../../
+-- Disable transparent GPU execution for this connection
+SET gpu_execution = false;
+-- ... or for every connection of this database instance without a session value
+SET GLOBAL gpu_execution = false;
 ```
 
-To load the TPC-H dataset to duckdb:
-```
-./build/release/duckdb {DATABASE_NAME}.duckdb
-.read tpch_load.sql
+Execution is out-of-core with tiered memory management (GPU/host/disk), automatic data partitioning, and spilling, and works with both **Parquet** and **DuckDB-native** storage. See [`gpu_execution`](gpu_execution.md) for build, configuration, and testing details.
+
+### MatrixOne embedding
+
+The `mo` Pixi environment supports Linux x86_64 and ARM64/aarch64 and pins CUDA 13.3,
+GCC 14, and cuDF/cuVS 26.08.01. After initializing the submodules above, build the
+embedding SDK with:
+
+```bash
+pixi run --frozen -e mo mo-build-embedding-sdk
 ```
 
-### ClickBench Dataset
+See the [MatrixOne embedding toolchain guide](embedding-gpu-toolchain.md) for SDK
+and runtime setup.
 
-To download the dataset run:
-```
-cd test_datasets
-wget https://pages.cs.wisc.edu/~yxy/sirius-datasets/test_hits.tsv.gz
-gzip -d test_hits.tsv.gz
-cd ..
-```
+The [CI build matrix](../.github/workflows/check.yml) includes ARM64 GCC Release
+and Clang Debug builds using the `default` environment. These run on merge-queue
+events and pushes to `main`; pull requests skip the ARM64 jobs. The `mo`
+environment is not currently built or tested in CI.
 
-To load the dataset to duckdb:
-```
-./build/release/duckdb {DATABASE_NAME}.duckdb
-.read clickbench_load_duckdb.sql
-```
+## Python API
 
-## Running Sirius: CLI
-To run Sirius CLI, simply start the shell with `./build/release/duckdb {DATABASE_NAME}.duckdb`. 
-From the duckdb shell, initialize the Sirius buffer manager with `call gpu_buffer_init`. This API accepts 2 parameters, the GPU caching region size and the GPU processing region size. The GPU caching region is a memory region where the raw data is stored in GPUs, whereas the GPU processing region is where intermediate results are stored in GPUs (hash tables, join results .etc).
-For example, to set the caching region as 1 GB and the processing region as 2 GB, we can run the following command:
-```
-call gpu_buffer_init("1 GB", "2 GB");
-```
+Use Sirius through DuckDB's Python API: load the extension, execute SQL, and fetch results.
+Supported queries run on the GPU automatically, just as they do in the DuckDB shell.
 
-By default, Sirius also allocates pinned memory based on the above two arguments. To explicility specify the amount of pinned memory to allocate during initialization run:
-```
-call gpu_buffer_init("1 GB", "2 GB", pinned_memory_size = "4 GB");
-```
+Sirius supports one active engine context per process; this is not enforced at runtime.
+Connections to the same DuckDB database instance share that context.
+Close all connections to the first database instance and release any objects that
+keep it alive before creating another instance. See the [Context API documentation](../include/sirius/context/context.hpp)
+for process-wide configuration and lifetime restrictions.
 
-After setting up Sirius, we can execute SQL queries using the `call gpu_processing`:
-```
-call gpu_processing("select
-  l.l_orderkey,
-  sum(l.l_extendedprice * (1 - l.l_discount)) as revenue,
-  o.o_orderdate,
-  o.o_shippriority
-from
-  customer c,
-  orders o,
-  lineitem l
-where
-  c.c_mktsegment = 'HOUSEHOLD'
-  and c.c_custkey = o.o_custkey
-  and l.l_orderkey = o.o_orderkey
-  and o.o_orderdate < date '1995-03-25'
-  and l.l_shipdate > date '1995-03-25'
-group by
-  l.l_orderkey,
-  o.o_orderdate,
-  o.o_shippriority
-order by
-  revenue desc,
-  o.o_orderdate
-limit 10;");
-```
-**The cold run in Sirius would be significantly slower due to data loading from storage and conversion from DuckDB format to Sirius native format. Subsequent runs would be faster since it benefits from caching on GPU memory.**
+The v2 extension requires the exact DuckDB revision pinned in this repository.
+Python use requires a package built from that matching revision. The DuckDB Python
+package in [`pixi.toml`](../pixi.toml) is intended for fixtures and data generation;
+its version number alone does not establish extension compatibility. Use the built
+CLI above if a matching Python client is unavailable.
 
-All 22 TPC-H queries are saved in tpch-queries.sql. To run all queries:
-```
-.read tpch-queries.sql
-```
+Save this example as `example.py` in the repository root and replace `/path/to/lineitem.parquet`
+with your TPC-H Parquet file. `allow_unsigned_extensions` allows loading the locally built
+extension.
 
-## Running Sirius: Python API
-Make sure to build the duckdb-python package before using the Python API with the method described [here](https://github.com/sirius-db/sirius?tab=readme-ov-file#building-sirius). To use the Sirius Python API, add the following code to the beginning of your Python program:
-```
+```python
 import duckdb
-con = duckdb.connect('{DATABASE_NAME}.duckdb', config={"allow_unsigned_extensions": "true"})
-con.execute("load '{SIRIUS_HOME_PATH}/build/release/extension/sirius/sirius.duckdb_extension'")
-con.execute("call gpu_buffer_init('{GPU_CACHE_SIZE}', '{GPU_PROCESSING_SIZE}')")
-```
-To execute query in Python:
-```
-con.execute('''
-  call gpu_processing("select
-    l.l_orderkey,
-    sum(l.l_extendedprice * (1 - l.l_discount)) as revenue,
-    o.o_orderdate,
-    o.o_shippriority
-  from
-    customer c,
-    orders o,
-    lineitem l
-  where
-    c.c_mktsegment = 'HOUSEHOLD'
-    and c.c_custkey = o.o_custkey
-    and l.l_orderkey = o.o_orderkey
-    and o.o_orderdate < date '1995-03-25'
-    and l.l_shipdate > date '1995-03-25'
-  group by
-    l.l_orderkey,
-    o.o_orderdate,
-    o.o_shippriority
-  order by
-    revenue desc,
-    o.o_orderdate
-  limit 10;");
-            ''').fetchall()
+
+con = duckdb.connect(":memory:", config={"allow_unsigned_extensions": "true"})
+con.execute("""
+    CREATE VIEW lineitem AS
+    SELECT * FROM read_parquet('/path/to/lineitem.parquet')
+""")
+
+con.execute("LOAD 'sirius-duckdb/build/release/extension/sirius/sirius.duckdb_extension'")
+rows = con.execute("""
+    SELECT l_returnflag, SUM(l_quantity) AS total_quantity
+    FROM lineitem
+    GROUP BY l_returnflag
+    ORDER BY l_returnflag
+""").fetchall()
+
+print(rows)
+con.close()
 ```
 
-## Correctness Testing
+Run it from the repository root with a Python client built from the matching DuckDB
+revision. If that client is installed in your Pixi environment, use:
 
-### SQLLogic Tests
-
-Sirius provides a unit test that compares Sirius against DuckDB for correctness across many test queries. Note that these tests are meant to be end to end tests as they run SQL queries using Sirius and compare that against the expected result. To run the unittest, generate the datasets using the method described [here](#generating-and-loading-test-datasets) and run the unittest using the following command:
-```
-make test
+```bash
+pixi run python example.py
 ```
 
-To run a specific test run the command from the root directory:
-```
-CMAKE_BUILD_PARALLEL_LEVEL={nproc} make
-build/release/test/unittest --test-dir . test/sql/tpch-sirius.test
+For an example using TPC-H data from Parquet files or a DuckDB database, see the
+[Python benchmark script](../test/tpch_performance/performance_test.py).
+The same runner supports `--benchmark scale_bench` for named workloads over
+existing local Parquet datasets. See the
+[scale_bench guide](../test/tpch_performance/README.md#scale_bench) for examples,
+the prepared table-C path and cleanup, result formats, and validation limits.
+
+The Python benchmark and power/throughput runners require a Python DuckDB client
+built from the pinned v2 revision, as described above. The CLI-based scripts use
+the built v2 host.
+
+## Pinning Tables for Hot Runs
+
+Sirius reads table data from storage on every query. For the best hot-run performance, pin
+frequently queried tables: `pin_table` materializes a table's columns into memory once, and
+subsequent queries over that source are served straight from the pinned copy, skipping file
+I/O and decode entirely. Queries don't change — pinned tables are matched automatically.
+
+```sql
+-- Pin a parquet file (or glob) into GPU memory; omit cols to pin all columns
+CALL pin_table('/path/to/lineitem.parquet', name = 'lineitem', tier = 'gpu',
+               cols = ['l_orderkey', 'l_quantity', 'l_extendedprice', 'l_shipdate']);
+
+-- Pin a DuckDB base table
+CALL pin_table(format = 'duckdb', name = 'my_table', tier = 'gpu');
+
+-- Served from the pinned copy — no file I/O
+SELECT sum(l_extendedprice * l_quantity)
+FROM read_parquet('/path/to/lineitem.parquet')
+WHERE l_shipdate >= DATE '1994-01-01';
+
+-- Release the pinned memory
+CALL unpin_table('lineitem');
 ```
 
-### C++ Tests
+`tier = 'gpu'` pins columns in GPU memory for the fastest scans; `tier = 'host'` pins them in
+pinned host memory instead, for tables larger than GPU memory.
 
-Sirius also implements C++ tests for all of the APIs it implements. These tests are meant to be individual unit tests for each of the classes/functions used to run Sirius. You can find examples on how to implement these unit tests in `test/cpp`. You can run all of the unit tests using:
-```
-CMAKE_BUILD_PARALLEL_LEVEL={nproc} make
-build/release/extension/sirius/test/cpp/sirius_unittest
+A DuckDB table must be stored in a database file, not in memory, and checkpointed (`CHECKPOINT`)
+before it is pinned. Pinning one turns off WAL auto-checkpointing for the database instance;
+unpinning does not turn it back on.
+
+Deletes and committed inserts on pinned DuckDB tables are reconciled per query. `UPDATE`,
+`MERGE ... UPDATE`, and `INSERT ... ON CONFLICT DO UPDATE` are rejected while the target table is
+pinned; run `CALL unpin_table(...)` before updating it. An explicit `CHECKPOINT` while a pin is
+live makes that pin ineligible to serve: subsequent queries fall back or error until the table is
+unpinned and pinned again.
+
+### Compression with Simpatico
+
+Sirius attempts Simpatico compression by default when pinning data in GPU or host memory.
+Without a plan file, it automatically chooses a plan for each column in each chunk. Use
+`compression => false` on a pin call, or `SET pin_table_compression = false`, to opt out.
+
+Table plan files are optional overrides. This example runs from the repository root and uses
+the bundled TPC-H SF1000 plans instead of automatic selection:
+
+```sql
+SET pin_table_compression = true;
+SET pin_table_input_compression_plan_dir = 'src/compression/simpatico_codegen/plans/tpch_sf1000';
+
+CALL pin_table('/path/to/lineitem.parquet', name = 'lineitem', tier = 'gpu',
+               cols = ['l_returnflag', 'l_quantity']);
+
+-- Normal SQL reads the compressed pinned data automatically
+SELECT l_returnflag, SUM(l_quantity) AS total_quantity
+FROM read_parquet('/path/to/lineitem.parquet')
+GROUP BY l_returnflag
+ORDER BY l_returnflag;
+
+CALL unpin_table('lineitem');
 ```
 
-To run tests associated with specific tag or to run a specific test you can execute the the test script like this:
-```
-CMAKE_BUILD_PARALLEL_LEVEL={nproc} make
-build/release/extension/sirius/test/cpp/sirius_unittest "[cpu_cache]"
-build/release/extension/sirius/test/cpp/sirius_unittest "test_cpu_cache_basic_string_single_col"
+Use `tier = 'host'` to pin compressed data in host memory. To override automatic selection for
+other datasets, point the plan directory at plans matching your table schemas. A plan file
+must match the pinned table's `name` (for example, `lineitem.txt`) and contain one column plan
+per full-table column in schema order. Without a readable, nonempty matching file, selection
+remains automatic. A selected file that does not cover the requested columns leaves the pin
+uncompressed, as do small chunks, insufficient savings, and recoverable encoding failures.
+
+Each pin call reads the calling session's plan settings; no process restart is needed to
+change a plan. A compressed GPU result replaces the previous entry when pinned again. A raw
+GPU result can merge compatible raw columns, or replace a previous compressed GPU entry.
+Pin the complete intended column set together when compression is enabled. See the guide
+below for merge requirements and explicit-plan staging limits.
+
+From Python, execute the same SQL with `con.execute(...)` after loading the extension and before
+querying. See the [compressed pinning guide](super-sirius/compressed-pinning.md) for plan selection
+and tuning.
+
+## Footer Statistics for Large Parquet Tables
+
+During planning, Sirius reads and caches statistics from the Parquet footers of a multi-file scan
+and passes them to DuckDB's optimizer, but only for scans with at most 1,024 uncached `s3://` files
+(or 16,384 local). For a table consisting of more files than that, you can still read all the
+footers ahead of the queries explicitly by running:
+
+```sql
+SELECT files FROM sirius_analyze_parquet('s3://my-bucket/my-table/*.parquet');
 ```
 
-Any logs produced during test execution are saved in: 
-```
-build/release/extension/sirius/test/cpp/log
+Later scans of the same glob in that process find them cached. See the
+[scan settings](super-sirius/configuration.md#scan) to change or remove the limits.
+
+## Configuration
+
+Sirius loads its settings from a YAML config file, searched in this order:
+
+1. Path in the `SIRIUS_CONFIG_FILE` environment variable
+2. `./sirius.yaml` (current working directory)
+3. `~/.sirius/sirius.yaml`
+
+If no config file is found, built-in defaults apply (95% of GPU memory, and 90% of each NUMA node's RAM as pinned host memory). See the [Configuration reference](super-sirius/configuration.md) for all options: memory tiers, thread pools, operator parameters, and runtime `SET` variables. An example config is provided at [`test/cpp/integration/integration.yaml`](../test/cpp/integration/integration.yaml).
+
+## Disk Spilling
+
+Disk spilling is disabled by default: `sirius.memory.disk.downgrade_root_dirs` is empty,
+so there is no default spill directory. GPU data can still spill to host memory without
+a disk tier.
+
+To enable spilling from host memory to disk, add a spill directory on a fast local mount
+(NVMe preferred) to your `sirius.yaml` before starting Sirius:
+
+```yaml
+sirius:
+  memory:
+    disk:
+      downgrade_root_dirs: "/mnt/nvme/sirius-spill"
+      capacity_bytes: 1Ti
 ```
 
-Just like duckdb, we are using [Catch2](https://github.com/catchorg/Catch2) as our testing framework so more details about writing and running tests can be found there.  
-
-## Performance Testing
-Make sure to build the duckdb-python package before running this test using the method described [here](https://github.com/sirius-db/sirius?tab=readme-ov-file#building-sirius). To test Sirius performance against DuckDB across all 22 TPC-H queries, run the following command (replace {SF} with the desired scale factor):
-```
-python3 test/tpch_performance/generate_test_data.py {SF}
-python3 test/tpch_performance/performance_test.py {SF}
-```
+Replace the path with a writable directory on your machine. `capacity_bytes` limits the
+disk spill tier and defaults to 1 TiB; it must be greater than zero to enable the tier.
+If your config is elsewhere, set `SIRIUS_CONFIG_FILE=/path/to/sirius.yaml` before loading
+the extension. See the [disk memory configuration](super-sirius/configuration.md#disk-memory-siriusmemorydisk)
+for all disk settings.
 
 ## Logging
-Sirius uses [spdlog](https://github.com/gabime/spdlog) for logging messages during query execution. Default log directory is `${CMAKE_BINARY_DIR}/log` and default log level is `info`, which can be configured by environment variables `SIRIUS_LOG_DIR` and `SIRIUS_LOG_LEVEL`. For example:
+Source builds log with [spdlog](https://github.com/gabime/spdlog) to `log/sirius_<date>.log`, relative to the current working directory, at level `info`.
+Messages from the embedded cuCascade library (GPU peer-access setup, topology discovery, CUDA error reports, and its I/O layer where enabled) flow through the same sink, prefixed `[cucascade]`, and are filtered by the same log level.
+
+The released `sirius_cuda12` and `sirius_cuda13` extensions write no files by default: they log through DuckDB's logger and leave Quent telemetry off. Read their logs with `CALL enable_logging(); SELECT * FROM duckdb_logs WHERE type = 'Sirius';`, or select file logging with `SET sirius_log_backend = 'spdlog'` or `SIRIUS_LOG_BACKEND=spdlog`. When a query falls back to the CPU, the banner printed on stdout includes the GPU error.
+
+Log directory and level for the `spdlog` backend can be initialized via environment variables before loading the extension:
+```bash
+export SIRIUS_LOG_BACKEND=spdlog  # needed for the released extensions
+export SIRIUS_LOG_DIR=/path/to/logs
+export SIRIUS_LOG_LEVEL=trace
 ```
-export SIRIUS_LOG_DIR={PATH for logging}
-export SIRIUS_LOG_LEVEL=debug
+
+Both can also be configured at runtime via DuckDB's `SET` command:
+```sql
+SET sirius_log_dir = '/path/to/logs';
+SET sirius_log_level = 'trace';
+SET sirius_log_flush_seconds = 1;
 ```
+
+## Tracing
+> **Note:** Tracing is experimental and the telemetry schema may change.
+
+Sirius instruments query execution with [Quent](https://github.com/rapidsai/quent), emitting
+per-query traces of operator and pipeline activity that Quent can render
+as an interactive browser timeline. Enable it in your YAML config file,
+
+```yaml
+sirius:
+  telemetry:
+    enable_quent: true
+    output_directory: telemetry_data
+```
+
+run queries, then visualize:
+
+```bash
+pixi run quent   # serves Quent UI at http://localhost:8080
+```
+
+See the [Quent Telemetry guide](super-sirius/quent-telemetry.md) for the full setup details: enabling the
+exporter, per-query labeling, generating telemetry (using a TPC-H helper), and visualization.
 
 ## Limitations
-Sirius is under active development, and several features are still in progress. Notable current limitations include:
-- **Data Size Limitations:** Sirius currently only works when the dataset fits in the GPU memory capacity. To be more specific, it would return an error if the input data size is larger than the GPU caching region or if the intermediate results is larger than the GPU processing region. We are actively addressing this issue by adding support for partitioning and batch execution (issues [#12](https://github.com/sirius-db/sirius/issues/12) and [#19](https://github.com/sirius-db/sirius/issues/19)), multi-GPUs execution (issue [#18](https://github.com/sirius-db/sirius/issues/18)), spilling to disk/host memory (issue [#19](https://github.com/sirius-db/sirius/issues/19)), and distributed query execution (issue [#18](https://github.com/sirius-db/sirius/issues/18)).
-- **Row Count Limitations:** Sirius uses libcudf to implement `FILTER`, `PROJECTION`, `JOIN`, `GROUP-BY`, `ORDER-BY`, `AGGREGATION`. However, since libcudf uses `int32_t` for row IDs, this imposes limits on the maximum row count that Sirius can currently handle (~2B rows). See libcudf issue [#13159](https://github.com/rapidsai/cudf/issues/13159) for more details. We are actively addressing this by adding support for partitioning and batch execution. See Sirius issue [#12](https://github.com/sirius-db/sirius/issues/12) for more details.
-- **Data Type Coverage:** Sirius currently supports commonly used data types including `INTEGER`, `BIGINT`, `FLOAT`, `DOUBLE`, `VARCHAR`, `DATE`, `TIMESTAMP`, and `DECIMAL`. We are actively working on supporting additional data types—such as nested types. See issue [#20](https://github.com/sirius-db/sirius/issues/20) for more details.
-- **Operator Coverage:** At present, Sirius only supports a range of operators including `FILTER`, `PROJECTION`, `JOIN`, `GROUP-BY`, `ORDER-BY`, `AGGREGATION`, `TOP-N`, `LIMIT`, and `CTE`. We are working on adding more advanced operators such as `WINDOW` functions and `ASOF JOIN`, etc. See issue [#21](https://github.com/sirius-db/sirius/issues/21) for more details.
-- **No Support for Partially NULL Columns:** Sirius currently does not support columns where only some values are `NULL`. This limitation is being tracked and will be addressed in a future update. See issue [#27](https://github.com/sirius-db/sirius/issues/27) for more details.
 
-For a full list of current limitations and ongoing work, please refer to our [GitHub issues page](https://github.com/sirius-db/sirius/issues). **If these issues are encountered when running Sirius, Sirius will gracefully fallback to DuckDB query execution on CPUs.**
+Sirius is under active development. Notable current limitations include:
+
+- **Data Type Coverage:** Sirius currently supports commonly used data types including `INTEGER`, `BIGINT`, `FLOAT`, `DOUBLE`, `VARCHAR`, `DATE`, `TIMESTAMP`, and `DECIMAL`. We are actively working on supporting additional data types—such as nested types.
+- **Operator Coverage:** At present, Sirius supports `FILTER`, `PROJECTION`, `JOIN` (Hash/Nested Loop), `GROUP-BY`, `ORDER-BY`, `AGGREGATION`, `TOP-N`, `LIMIT`, and `CTE`. We are working on adding more advanced operators such as `WINDOW` functions and `ASOF JOIN`.
+
+- **DuckDB v2 regex rewrites:** Whole-input backreference replacements, including the ClickBench Q28 URL pattern, are rewritten to `regexp_extract(..., 'k')` and currently require CPU fallback instead of using the GPU regex implementation. Tracked in [#2146](https://github.com/sirius-db/sirius/issues/2146).
+
+For a full list of current limitations and ongoing work, please refer to our [GitHub issues page](https://github.com/sirius-db/sirius/issues). Unsupported types and operators fall back to DuckDB CPU execution when fallback is enabled.
+
+## Contributors and Partners
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="logo/combined-logos.png">
+    <source media="(prefers-color-scheme: light)" srcset="logo/combined-logos-light-transparent.png">
+    <img src="logo/combined-logos-light-transparent.png" alt="Contributors and partners: NVIDIA, University of Wisconsin-Madison, DuckDB, and VAST Data" width="700"/>
+  </picture>
+</p>
 
 ## Future Roadmap
-Sirius is still under major development and we are working on adding more features to Sirius, such as [storage/disk support](https://github.com/sirius-db/sirius/issues/19), [multi-GPUs](https://github.com/sirius-db/sirius/issues/18), [multi-node](https://github.com/sirius-db/sirius/issues/18), more [operators](https://github.com/sirius-db/sirius/issues/21), [data types](https://github.com/sirius-db/sirius/issues/20), accelerating more engines, and many more.
+Sirius is still under major development and we are working on adding more features to Sirius, such as multi-node, more operators, data types, accelerating more engines, and many more.
 
-Sirius always welcomes new contributors! If you are interested, check our [website](https://www.sirius-db.com/), reach out to our [email](siriusdb@cs.wisc.edu), or join our [slack channel](https://join.slack.com/t/sirius-db/shared_invite/zt-33tuwt1sk-aa2dk0EU_dNjklSjIGW3vg).
+Sirius always welcomes new contributors! If you are interested, check our [website](https://www.sirius-db.com/), reach out to our [email](mailto:siriusdb@cs.wisc.edu), or join our [slack channel](https://join.slack.com/t/sirius-db/shared_invite/zt-33tuwt1sk-aa2dk0EU_dNjklSjIGW3vg).
 
 **Let's kickstart the GPU eras for Data Analytics!**

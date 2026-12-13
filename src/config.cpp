@@ -18,20 +18,13 @@
 
 namespace duckdb {
 
-bool Config::USE_PIN_MEM_FOR_CPU_PROCESSING = true;
+#ifdef SIRIUS_DISTRIBUTION_DEFAULTS
+std::string Config::LOG_BACKEND = "duckdb";
+#else
+std::string Config::LOG_BACKEND = "spdlog";
+#endif
+std::string Config::LOG_LEVEL = "info";
+std::string Config::LOG_DIR   = "log";
+int Config::LOG_FLUSH_SECONDS = 3;
 
-bool Config::USE_CUDF_EXPR = true;
-
-bool Config::USE_CUSTOM_TOP_N = true;
-
-bool Config::USE_OPT_TABLE_SCAN = true;
-int Config::OPT_TABLE_SCAN_NUM_CUDA_STREAMS = 8;
-uint64_t Config::OPT_TABLE_SCAN_CUDA_MEMCPY_SIZE = 64UL * 1024 * 1024;  // 64 MB
-
-uint64_t Config::PRINT_GPU_TABLE_MAX_ROWS = 1000;
-
-bool Config::ENABLE_FALLBACK_CHECK = false;
-
-bool Config::ENABLE_REGEX_JIT_IMPL = true;
-
-}
+}  // namespace duckdb

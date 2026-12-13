@@ -1,0 +1,22 @@
+{
+  "12": {
+    "component": "cuda_cudart",
+    "linux-sbsa": {
+      "sha512": "21b67838460973f14ecc425b42c89256444a5c8a0a657d30e4bb0dc82a1a679b805bb92e3f6b181f85d4b7e3f18375881fadc687d2dfc5e21da79af2bc572881"
+    },
+    "linux-x86_64": {
+      "sha512": "8960154566ae5c4f0abb5059d504d672a51814b1746cc9d4bf7d338a4a8ff57158e1f0d22c238f288995466659bce53a65180eda21b258fc1e2e7167f68c9427"
+    },
+    "version": "12.9.79"
+  },
+  "13": {
+    "component": "cuda_culibos",
+    "linux-sbsa": {
+      "sha512": "114f29e4b9b866e22b4cc2550c557a69a3fc2fa9dbdcb53a1aa4d86510a9da5d1dd24aaf94b22f32398d8a476c94652234c90b0504e69d12e100743c23dbc855"
+    },
+    "linux-x86_64": {
+      "sha512": "054b1010e9e0ceefeb50f37532c9708a41a07b34af73c10f88be7f09d590f7a67f50d9e2bd267e7519ed0d39e7b4b95c1ad4181b13df7ba862ce8a260ad4ffea"
+    },
+    "version": "13.5.25"
+  }
+}

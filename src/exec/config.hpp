@@ -1,0 +1,58 @@
+/*
+ * Copyright 2025, Sirius Contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#pragma once
+
+#include <cucascade/exec/config.hpp>
+
+#include <chrono>
+#include <cstddef>
+#include <optional>
+
+namespace sirius::exec {
+
+using cucascade::exec::default_gpu_pipeline_num_threads;
+using cucascade::exec::thread_pool_config;
+
+/// Unresolved downgrade fallback; hardware resolution derives the configured default.
+inline constexpr int default_downgrade_num_threads = 1;
+
+/// Configuration for the downgrade executor.
+/// Embeds the thread pool config plus downgrade-specific settings.
+struct downgrade_executor_config {
+  exec::thread_pool_config thread_pool{.num_threads        = default_downgrade_num_threads,
+                                       .thread_name_prefix = "downgrade"};
+
+  /// Period for the memory pressure monitor loop.
+  /// Set to 0 to disable the monitor loop entirely.
+  std::chrono::milliseconds monitor_period{std::chrono::milliseconds{10}};
+
+  /// Copy submission granularity for GPU->HOST spill conversions. When non-zero, Sirius
+  /// replaces the builtin cucascade converter (which submits an entire batch's D2H copies as
+  /// one monolithic batched call) with a chunked one that flushes every ~copy_chunk_bytes while
+  /// the column tree is still being walked. 0 keeps the builtin converter.
+  std::size_t copy_chunk_bytes{1ull << 30};
+
+  /// Preferred HOST memory_space device_id (NUMA node) for the downgrade target.
+  /// When set, the GPU->HOST downgrade orders the matching HOST memory_space(s) first in its
+  /// target list, so batches downgrade to the NUMA-local host memory_space when capacity is
+  /// available, with cross-NUMA fallback. When unset (nullopt), HOST spaces are tried in the
+  /// reservation manager's order (single-GPU default behavior).
+  /// Populated by SiriusContext from config_.get_hw_topology().gpus[device_id].numa_node.
+  std::optional<int> preferred_numa_node;
+};
+
+}  // namespace sirius::exec
