@@ -444,7 +444,7 @@ TEST_CASE("ast_function_id - to_duckdb_function_name rejects an id outside the e
           "[ast_function_id]")
 {
   auto const past_end =
-    static_cast<function_id>(static_cast<uint16_t>(function_id::mo_decimal_greater_equal) + 1);
+    static_cast<function_id>(static_cast<uint16_t>(function_id::mo_general_ci_sort_key) + 1);
   REQUIRE_THROWS_AS(to_duckdb_function_name(past_end), sirius::internal_exception);
 }
 
@@ -462,4 +462,17 @@ TEST_CASE("ast_function_id - MO decimal names enforce bound operand counts", "[a
     CHECK_FALSE(from_duckdb_function_name(name, arity - 1));
     CHECK_FALSE(from_duckdb_function_name(name, arity + 1));
   }
+}
+
+TEST_CASE("ast_function_id - MO general_ci functions take one argument", "[ast_function_id]")
+{
+  for (auto id : {function_id::mo_general_ci_fold, function_id::mo_general_ci_sort_key}) {
+    auto const name = to_duckdb_function_name(id);
+    CAPTURE(name);
+    CHECK(from_duckdb_function_name(name, 1) == id);
+    CHECK_FALSE(from_duckdb_function_name(name, 0));
+    CHECK_FALSE(from_duckdb_function_name(name, 2));
+  }
+  CHECK(to_duckdb_function_name(function_id::mo_general_ci_fold) == "mo_general_ci_fold");
+  CHECK(to_duckdb_function_name(function_id::mo_general_ci_sort_key) == "mo_general_ci_sort_key");
 }

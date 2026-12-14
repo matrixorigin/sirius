@@ -48,6 +48,7 @@
 #include "log/logging.hpp"                // SIRIUS_LOG_INFO
 #include "numeric/decimal_aggregate_bind.hpp"
 #include "numeric/decimal_functions.hpp"
+#include "collation/general_ci_functions.hpp"
 #include "numeric/decimal_import.hpp"
 #include "numeric/decimal_plan.hpp"
 #include "object_store_scope/registry.hpp"
@@ -377,6 +378,7 @@ struct Context::Impl {
     db->LoadStaticExtension<duckdb::CoreFunctionsExtension>();
     db->LoadStaticExtension<duckdb::ParquetExtension>();
     mo_decimal::register_scalar_functions(*db->instance);
+    collation::register_general_ci_functions(*db->instance);
     mo_decimal::register_aggregate_functions(*db->instance);
     // Cache parquet footers across binds. The Substrait consumer builds the plan through the
     // Relation API, which re-binds the whole subtree at every level, so a read of one file is

@@ -176,6 +176,9 @@ typedef struct sirius_query_execution_stats {
   uint64_t result_blocked_publications, result_parked_publications;
 } sirius_query_execution_stats;
 
+/* SIRIUS_CAP_MO_GENERAL_CI: embedded plans may call mo_general_ci_fold and
+ * mo_general_ci_sort_key (VARCHAR -> VARCHAR), MatrixOne's utf8mb4_general_ci
+ * LIKE fold and ORDER BY key; see src/collation/general_ci.hpp. */
 enum {
   SIRIUS_CAP_ENGINE_CONTROL      = 1u,
   SIRIUS_CAP_MO_INPUT            = 2u,
@@ -183,7 +186,8 @@ enum {
   SIRIUS_CAP_NATIVE_RESULTS      = 8u,
   SIRIUS_CAP_MO_EXACT_DECIMAL_V1 = 16u,
   SIRIUS_CAP_MO_STRING_OFFSETS   = 32u,
-  SIRIUS_CAP_MO_DICT             = 64u
+  SIRIUS_CAP_MO_DICT             = 64u,
+  SIRIUS_CAP_MO_GENERAL_CI       = 128u
 };
 
 typedef struct sirius_error {

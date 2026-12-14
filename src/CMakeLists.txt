@@ -22,6 +22,7 @@ target_sources(
           sirius_interface.cpp
           sirius_sql_rewrite.cpp)
 
+add_subdirectory(collation)
 add_subdirectory(compression)
 add_subdirectory(config)
 add_subdirectory(creator)

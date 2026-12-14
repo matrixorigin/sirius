@@ -239,6 +239,16 @@ expanded size counts the entries rows reference, as if the column were flat.
 Each batch carries its own dictionary; decoding expands the codes into a flat
 column on the GPU, so the codes and the dictionary are all that cross the host
 and the host-to-device copy.
+When the engine advertises `SIRIUS_CAP_MO_GENERAL_CI`, an embedded plan may
+call two scalar functions, both VARCHAR to VARCHAR with NULL for NULL, that
+reproduce MO's `utf8mb4_general_ci` text semantics, which compare collation
+weights where cuDF compares bytes. `mo_general_ci_fold` is MO's LIKE fold: the
+UTF-8 encoding of each character's weight, every malformed byte weighed as
+U+10000; MO sends `LIKE(mo_general_ci_fold(x), folded pattern)`.
+`mo_general_ci_sort_key` returns bytes whose byte order is MO's PAD SPACE
+`CompareGeneralCI`, so MO sorts by it in place of the value. The weight table is
+generated from MO's and pinned on both sides by one digest;
+`src/collation/general_ci.hpp` defines the key encoding.
 Supported OIDs are BOOL, signed/unsigned integers through 64 bits, FLOAT32/64, DATE, DATETIME,
 DECIMAL64/128, CHAR/VARCHAR/TEXT/BLOB. Other OIDs, including Decimal256, return
 UNSUPPORTED; no decimal-to-float narrowing is introduced. Flat, constant and

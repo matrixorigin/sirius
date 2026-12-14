@@ -105,6 +105,10 @@ enum class function_id : uint16_t {
   mo_decimal_less_equal,
   mo_decimal_greater,
   mo_decimal_greater_equal,
+
+  // Append only: MatrixOne utf8mb4_general_ci text functions (collation/general_ci.hpp).
+  mo_general_ci_fold,
+  mo_general_ci_sort_key,
 };
 
 /**
