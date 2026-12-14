@@ -115,6 +115,7 @@ add_executable(
   test/cpp/embedding/test_exact_decimal_gpu.cpp
   test/cpp/embedding/test_decimal_expression_gpu.cpp
   test/cpp/embedding/test_decimal_aggregate_gpu.cpp
+  test/cpp/embedding/test_general_ci_gpu.cpp
   test/cpp/embedding/test_tae_gpu.cpp
   src/embedding/c_api.cpp)
 target_compile_features(sirius_native_gpu_unittest PRIVATE cxx_std_20)

@@ -77,7 +77,9 @@ bool supported_scalar_function(std::string const& name)
                                                          "trim",
                                                          "date_add",
                                                          "date_diff",
-                                                         "date_part"};
+                                                         "date_part",
+                                                         "mo_general_ci_fold",
+                                                         "mo_general_ci_sort_key"};
   return supported.contains(normalized_function(name));
 }
 

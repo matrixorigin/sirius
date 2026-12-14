@@ -42,7 +42,7 @@ struct function_signature {
 
 constexpr std::size_t kVariadic = std::numeric_limits<std::size_t>::max();
 
-constexpr std::array<function_signature, 57> kSignatures = {{
+constexpr std::array<function_signature, 59> kSignatures = {{
   {"+", function_id::add, 2, 2},
   {"add", function_id::add, 2, 2},
   {"-", function_id::sub, 2, 2},
@@ -101,11 +101,13 @@ constexpr std::array<function_signature, 57> kSignatures = {{
   {"__sirius_mo_decimal_less_equal", function_id::mo_decimal_less_equal, 2, 2},
   {"__sirius_mo_decimal_greater", function_id::mo_decimal_greater, 2, 2},
   {"__sirius_mo_decimal_greater_equal", function_id::mo_decimal_greater_equal, 2, 2},
+  {"mo_general_ci_fold", function_id::mo_general_ci_fold, 1, 1},
+  {"mo_general_ci_sort_key", function_id::mo_general_ci_sort_key, 1, 1},
 }};
 
 // Reverse table: Sirius function id -> canonical DuckDB function name.
 // Indexed directly by enum value; never searched.
-constexpr std::array<std::string_view, 49> kReverseTable = {
+constexpr std::array<std::string_view, 51> kReverseTable = {
   "+",
   "-",
   "*",
@@ -155,13 +157,16 @@ constexpr std::array<std::string_view, 49> kReverseTable = {
   "__sirius_mo_decimal_less_equal",
   "__sirius_mo_decimal_greater",
   "__sirius_mo_decimal_greater_equal",
+  "mo_general_ci_fold",
+  "mo_general_ci_sort_key",
 };
 
 static_assert(static_cast<std::size_t>(function_id::abs) + 1 == 34,
               "Ordinary function IDs must retain their original ABI values.");
-static_assert(kReverseTable.size() == 49,
+static_assert(kReverseTable.size() == 51,
               "kReverseTable must have one slot per function_id value.");
 static_assert(static_cast<std::size_t>(function_id::mo_decimal_greater_equal) + 1 == 49);
+static_assert(static_cast<std::size_t>(function_id::mo_general_ci_sort_key) + 1 == 51);
 
 // Each id has exactly one row named as in kReverseTable, and rows sharing a name have disjoint
 // arities, so a (name, argument count) pair resolves to at most one id.

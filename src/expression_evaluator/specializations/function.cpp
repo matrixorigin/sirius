@@ -15,6 +15,7 @@
  */
 
 // sirius
+#include "collation/general_ci_gpu.hpp"
 #include "numeric/decimal_functions.hpp"
 
 #include <expression/ast/node.hpp>
@@ -775,6 +776,18 @@ evaluate_result expression_evaluator::evaluate_function_kernel(
       cudf::strings::separator_on_nulls::NO,
       _stream,
       _mr);
+    return evaluate_result(std::move(result_column));
+  }
+
+  //----------MatrixOne utf8mb4_general_ci Functions----------//
+  if (resolved_id == function_id::mo_general_ci_fold ||
+      resolved_id == function_id::mo_general_ci_sort_key) {
+    D_ASSERT(args.size() == 1);
+    auto input         = evaluate_as_column(*args[0]);
+    auto const strings = cudf::strings_column_view(input.get_column_view());
+    auto result_column = resolved_id == function_id::mo_general_ci_fold
+                           ? collation::general_ci_fold(strings, _stream, _mr)
+                           : collation::general_ci_sort_key(strings, _stream, _mr);
     return evaluate_result(std::move(result_column));
   }
 
